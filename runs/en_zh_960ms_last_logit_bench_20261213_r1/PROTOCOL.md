@@ -1,0 +1,3 @@
+# Last-logit projection diagnostic
+
+Without modifying shared project code or production settings, compare native full projection and `logits_to_keep=1` in the already-failed, unmerged v2 step1000. Both branches run the same four already-seen Stage A clips, audio cuts, KV path and EOS policy. Warm both once and run native/last/last/native on one card. Test exact committed token IDs and actions before calculating timing on matched rows, and verify native action parity against Stage A. This is not a new release configuration or a fix for omission. Do not run confirm50. Consider further development only if timing is material and no token or action changes are seen.

@@ -1,0 +1,261 @@
+"""Run the fixed single-node 960 ms joint SFT experiment or its exact reload gate."""
+
+from __future__ import annotations
+
+import argparse
+from contextlib import nullcontext
+from itertools import islice
+import json
+import math
+import os
+from pathlib import Path
+import random
+import socket
+import sys
+
+import torch
+from torch.nn.parallel import DistributedDataParallel
+
+from proposed_modules.backbone_simulsense import WhisperQwenSTModel
+from proposed_modules.device_compat import set_local_device
+from proposed_modules.joint_sft_checkpoint import PROTOCOL, save_joint_sft_checkpoint, sha256
+from stage01.run_stage1_streaming import stream_single_utterance
+from stage01.train_multiturn_sft import MultiTurnLoRA, build_teacher_forced_input, parse_turns, _write_json
+from stage01.train_probe import load_wav_segment
+
+
+CHUNK = 15360
+NEW_TOKENS = 48
+WORLD = 8
+ACCUM = 4
+SAVE_STEPS = (64, 128, 250, 500, 1000)
+LR = 3e-5
+WARMUP = 50
+SEED = 20261211
+EXCLUDED_NODE = "review-npu-node"
+
+
+def _read_rows(path: Path, expected: int) -> list[dict]:
+    with path.open(encoding="utf-8", newline="\n") as handle:
+        rows = [json.loads(line) for line in handle]
+    if len(rows) != expected or len({row["id"] for row in rows}) != expected:
+        raise ValueError(f"Expected {expected} unique training rows in {path}")
+    if any(type(row["natural_end"]) is not bool for row in rows):
+        raise ValueError("Every row needs an explicit natural_end boolean")
+    return rows
+
+
+def _audio(row: dict, model: WhisperQwenSTModel):
+    wav = load_wav_segment(row["wav_path"], offset_sec=row["offset_sec"], duration_sec=row["duration_sec"])
+    turns = parse_turns(row, model.tokenizer, model._stop_token_ids, len(wav),
+                        chunk_samples=CHUNK, max_new_tokens=NEW_TOKENS)
+    return wav, turns
+
+
+def _short_multiturn(rows: list[dict]) -> dict:
+    for row in rows:
+        turns = row["turns"]
+        if row["natural_end"] and len(turns) > 1:
+            tail = turns[-1]["end_sample"] - turns[-2]["end_sample"]
+            if 0 < tail < CHUNK and max(1, round(tail / 320)) < 48:
+                return row
+    raise ValueError("Smoke requires a true short tail with a preceding non-final turn")
+
+
+@torch.inference_mode()
+def _snapshot(model: WhisperQwenSTModel, row: dict) -> dict:
+    from proposed_modules.device_compat import autocast_context
+
+    wav, turns = _audio(row, model)
+    inputs, positions, labels = build_teacher_forced_input(model, wav, turns, natural_end=row["natural_end"])
+    with autocast_context(model.device, model.dtype):
+        logits = model.llm(inputs_embeds=inputs, logits_to_keep=positions, use_cache=False, return_dict=True).logits
+    replay = []
+
+    def capture(_module, _args, kwargs, output):
+        replay.append((kwargs["inputs_embeds"].cpu().clone(), output.logits[:, -1, :].cpu().clone()))
+
+    handle = model.llm.register_forward_hook(capture, with_kwargs=True)
+    try:
+        instance, audits = stream_single_utterance(
+            model, wav, utt_id=row["id"], tgt_lang="zh", policy="no_retain", chunk_ms=960,
+            max_new_tokens=NEW_TOKENS, enable_external_tail_truncation=False,
+        )
+    finally:
+        handle.remove()
+    if [audit["end_of_speech_prompt"] for audit in audits] != [False] * (len(turns) - 1) + [True]:
+        raise RuntimeError("Incremental EOS prompt did not follow the real waveform end")
+    return {
+        "teacher": [inputs.cpu(), positions.cpu(), labels.cpu(), logits.cpu()],
+        "replay": replay,
+        "prediction": instance["prediction"],
+        "actions": [{key: audit[key] for key in ("accepted_text", "accepted_tokens", "stop_reason", "end_of_speech_prompt")}
+                    for audit in audits],
+    }
+
+
+def _require_exact(expected, actual, where: str = "snapshot") -> None:
+    if torch.is_tensor(expected):
+        if expected.dtype != actual.dtype or not torch.equal(expected, actual):
+            raise RuntimeError(f"Exact checkpoint reload failed at {where}")
+    elif isinstance(expected, dict):
+        if expected.keys() != actual.keys():
+            raise RuntimeError(f"Snapshot keys differ at {where}")
+        for key in expected:
+            _require_exact(expected[key], actual[key], f"{where}.{key}")
+    elif isinstance(expected, (list, tuple)):
+        if len(expected) != len(actual):
+            raise RuntimeError(f"Snapshot lengths differ at {where}")
+        for index, (left, right) in enumerate(zip(expected, actual)):
+            _require_exact(left, right, f"{where}[{index}]")
+    elif expected != actual:
+        raise RuntimeError(f"Snapshot values differ at {where}")
+
+
+def _order(rows: list[dict], rank: int):
+    epoch = 0
+    while True:
+        indices = list(range(len(rows)))
+        random.Random(SEED + epoch).shuffle(indices)
+        yield from ((epoch, rows[index]) for index in indices[rank::WORLD])
+        epoch += 1
+
+
+def _lr(step: int) -> float:
+    if step <= WARMUP:
+        return LR * step / WARMUP
+    return LR * (1 + math.cos(math.pi * (step - WARMUP) / (SAVE_STEPS[-1] - WARMUP))) / 2
+
+
+def _touched_groups(parameters: dict, before: dict | None) -> dict:
+    stats = {}
+    for group, members in parameters.items():
+        if before is None:
+            norms = torch.stack([param.grad.detach().float().norm() for _, param in members if param.grad is not None])
+            if len(norms) != len(members) or not bool(torch.isfinite(norms).all()) or float(norms.max()) <= 0:
+                raise RuntimeError(f"No finite nonzero gradient for {group}")
+            stats[group] = {"max_parameter_grad_l2": float(norms.max())}
+        else:
+            count = sum(not torch.equal(param.detach().cpu(), before[name]) for name, param in members)
+            if count == 0:
+                raise RuntimeError(f"Optimizer step did not update {group}")
+            stats[group] = {"changed_tensors": count, "total_tensors": len(members)}
+    return stats
+
+
+def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int) -> None:
+    smoke = args.mode == "smoke"
+    max_steps = 1 if smoke else SAVE_STEPS[-1]
+    model = WhisperQwenSTModel.from_simulsense_dir(**model_args)
+    trainer = MultiTurnLoRA(model, rank=16, joint_adapter=True)
+    ddp = DistributedDataParallel(trainer, device_ids=[rank], broadcast_buffers=False)
+    named = dict(trainer.named_parameters())
+    trainable = [param for param in named.values() if param.requires_grad]
+    optimizer = torch.optim.AdamW(trainable, lr=LR, fused=False, foreach=False)
+    optimizer.zero_grad(set_to_none=True)
+    if smoke:
+        groups = {
+            "speech_adapter": [(name, param) for name, param in named.items() if name.startswith("backbone.speech_adapter.")],
+            "lora": [(name, param) for name, param in named.items() if ".lora_" in name],
+        }
+        before = {name: param.detach().cpu().clone() for name, param in named.items() if param.requires_grad}
+        frozen = {name: param._version for name, param in named.items() if not param.requires_grad}
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    with (args.output_dir / f"rank_{rank}.jsonl").open("x", encoding="utf-8", buffering=1) as ledger:
+        for index, (epoch, row) in enumerate(islice(_order(rows, rank), max_steps * ACCUM), 1):
+            step = (index + ACCUM - 1) // ACCUM
+            wav, turns = _audio(row, model)
+            update = index % ACCUM == 0
+            with nullcontext() if update else ddp.no_sync():
+                loss = ddp(wav, turns, row["natural_end"])
+                value = float(loss.detach())
+                if not math.isfinite(value):
+                    raise RuntimeError(f"Nonfinite loss at step {step}, rank {rank}, sample {row['id']}")
+                (loss / ACCUM).backward()
+            entry = {"id": row["id"], "step": step, "epoch": epoch, "loss": value, "microbatch": index}
+            if update:
+                if smoke:
+                    entry["gradients"] = _touched_groups(groups, None)
+                entry["grad_norm"] = float(torch.nn.utils.clip_grad_norm_(trainable, 1.0, error_if_nonfinite=True))
+                entry["learning_rate"] = LR if smoke else _lr(step)
+                for group in optimizer.param_groups:
+                    group["lr"] = entry["learning_rate"]
+                optimizer.step()
+                if smoke:
+                    entry["updates"] = _touched_groups(groups, before)
+                    if any(named[name].grad is not None or named[name]._version != version
+                           for name, version in frozen.items()):
+                        raise RuntimeError("Frozen base or Whisper obtained gradient or changed")
+                    entry["no_frozen_grad_or_update"] = True
+                optimizer.zero_grad(set_to_none=True)
+                print(f"SFT_V2_STEP rank={rank} step={step} rows={index} loss={value:.6f}", flush=True)
+            ledger.write(json.dumps(entry, allow_nan=False) + "\n")
+            if update and (smoke or step in SAVE_STEPS):
+                torch.distributed.barrier()
+                if rank == 0:
+                    save_joint_sft_checkpoint(model, args.output_dir / f"step_{step}", step=step,
+                                              manifest_sha256=dataset_sha)
+                    if smoke:
+                        torch.save(_snapshot(model.eval(), _short_multiturn(rows)), args.output_dir / "pre_reload.pt")
+                torch.distributed.barrier()
+    torch.distributed.barrier()
+    if rank == 0:
+        _write_json(args.output_dir / "training_summary.json", {
+            "mode": args.mode, "hostname": socket.gethostname(), "optimizer_steps": max_steps,
+            "rows": len(rows), "world_size": WORLD, "global_batch": WORLD * ACCUM,
+            "saved_steps": [1] if smoke else list(SAVE_STEPS), "seed": SEED,
+            "manifest": str(args.manifest.resolve()), "manifest_sha256": dataset_sha,
+            "model_args": {key: str(value) if key == "device" else value for key, value in model_args.items()},
+            "lora_rank": 16, "lora_alpha": 32, "max_new_tokens": NEW_TOKENS, "chunk_samples": CHUNK,
+            "peak_learning_rate": LR, "warmup_steps": None if smoke else WARMUP,
+            "schedule": "constant_smoke" if smoke else "linear_warmup_cosine",
+        })
+    torch.distributed.barrier()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("smoke", "reload", "train"))
+    for key in ("manifest", "output-dir", "whisper-path", "qwen-path", "simulsense-dir"):
+        parser.add_argument(f"--{key}", required=True, type=Path)
+    args = parser.parse_args()
+    sys.modules.setdefault("bitsandbytes", None)
+    if socket.gethostname().split(".", 1)[0] == EXCLUDED_NODE:
+        raise RuntimeError(f"Refusing execution on {EXCLUDED_NODE}")
+    rows = _read_rows(args.manifest, 8000 if args.mode == "train" else 32)
+    dataset_sha = sha256(args.manifest)
+    model_args = {**PROTOCOL, **{key: str(getattr(args, key))
+                                for key in ("whisper_path", "qwen_path", "simulsense_dir")}}
+    if args.mode == "reload":
+        summary = json.loads((args.output_dir / "training_summary.json").read_text(encoding="utf-8"))
+        if summary["manifest_sha256"] != dataset_sha or summary["optimizer_steps"] != 1:
+            raise RuntimeError("Smoke provenance mismatch")
+        checkpoint = args.output_dir / "step_1"
+        model = WhisperQwenSTModel.from_simulsense_dir(
+            **model_args, device=set_local_device(0), joint_sft_checkpoint=str(checkpoint),
+        )
+        expected = torch.load(args.output_dir / "pre_reload.pt", map_location="cpu", weights_only=True)
+        _require_exact(expected, _snapshot(model, _short_multiturn(rows)))
+        _write_json(args.output_dir / "reload_pass.json", {
+            "teacher_and_incremental_exact": True, "checkpoint_sha256": sha256(checkpoint / "checkpoint.json"),
+            "manifest_sha256": dataset_sha, "sample_id": _short_multiturn(rows)["id"],
+        })
+        print("SFT_V2_RELOAD_EXACT_PASS", flush=True)
+        return
+
+    rank = int(os.environ.get("RANK", "-1"))
+    if int(os.environ.get("WORLD_SIZE", "0")) != WORLD or rank != int(os.environ.get("LOCAL_RANK", "-1")) or not 0 <= rank < WORLD:
+        raise RuntimeError("Expected one torchrun node with eight ranks")
+    device = set_local_device(rank)
+    if device.type != "npu":
+        raise RuntimeError("NPU is required; CPU fallback forbidden")
+    torch.manual_seed(SEED)
+    torch.distributed.init_process_group(backend="hccl")
+    try:
+        _train(args, {**model_args, "device": device}, rows, dataset_sha, rank)
+    finally:
+        torch.distributed.destroy_process_group()
+
+
+if __name__ == "__main__":
+    main()

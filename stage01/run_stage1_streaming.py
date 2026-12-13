@@ -1,0 +1,572 @@
+"""Stage 1 Unified Streaming Runner for four matched-control policies.
+
+Executes strictly controlled streaming SimulST inference on identical audio arrival
+timestamps, model weights, decoding parameters, and truncation switch:
+  1. `no_retain`: Fixed-Dialogue baseline (`R_k = 0` every turn).
+  2. `fixed_holdback`: Equal-budget fixed-tail baseline (`FixedBudgetHoldbackController`),
+     optionally auto-calibrated (`--match-budget-from <selective_dir>/turn_audit.jsonl`)
+     to match the exact actual mean re-submitted old frames at LLM input!
+  3. `repeated_input`: Same fixed-budget carry controller, but commits the carried tail
+     into KV before re-submitting it on the next turn.
+  4. `selective_retain`: SyncRollback v4.1 (3-channel `WordCompletenessProbe` + `FastDOAObserver`
+     + `plan_coordinated_commit_and_retention` + optional asymmetric Raw-KV pruning).
+
+Outputs inside `--output-dir`:
+  - `instances.omnisteval.jsonl`: Standard `OmniSTEval` long-form / utterance prediction log
+    with both Computation-Unaware (`CU`) and Computation-Aware (`CA`) emission timestamps.
+  - `turn_audit.jsonl`: Per-turn fine-grained telemetry including actual re-submitted old frames
+    at LLM input, `GenerationStopReason`, `immediate_eos_wait`, `pre_tail_safe_eos`,
+    `external_rule_truncated`, `clause_pause_flushed`, `long_pause_unconsumed_flag`, and
+    exact `[char_start, char_end)` spans for XCOMET boundary error-span attribution.
+  - `run_summary.json`: Aggregated run statistics & actual LLM-input budget accounting.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+import torch
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from proposed_modules.backbone_simulsense import WhisperQwenSTModel  # noqa: E402
+from proposed_modules.device_compat import (  # noqa: E402
+    peak_memory_gb,
+    resolve_device,
+    synchronize_device,
+)
+from proposed_modules.fast_doa_observer import (  # noqa: E402
+    FastDOAObserver,
+    coordinate_text_commit_and_tail_retention,
+)
+from proposed_modules.sync_rollback_processor import (  # noqa: E402
+    FixedBudgetHoldbackController,
+    plan_coordinated_commit_and_retention,
+)
+from proposed_modules.word_completeness_probe import (  # noqa: E402
+    WordCompletenessProbe,
+    extract_tail_boundary_candidates,
+)
+from stage01.stage1_sharding import partition_records, summarize_stage1_run  # noqa: E402
+from stage01.train_probe import load_wav_segment  # noqa: E402
+
+logger = logging.getLogger(__name__)
+
+
+def load_probe_checkpoint(ckpt_path: str | Path, device: torch.device) -> WordCompletenessProbe:
+    payload = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+    cfg = payload.get("config", {"encoder_dim": 1280, "hidden_dim": 256, "kernel_size": 3})
+    probe = WordCompletenessProbe(**cfg)
+    probe.load_state_dict(payload["state_dict"])
+    return probe.to(device).eval()
+
+
+def load_selected_heads(heads_json: str | Path) -> List[Tuple[int, int]]:
+    data = json.loads(Path(heads_json).read_text(encoding="utf-8"))
+    raw = data.get("selected_heads", data)
+    return [(int(pair[0]), int(pair[1])) for pair in raw]
+
+
+def _actual_mean_resubmitted_frames(audit_rows: Sequence[Dict[str, Any]]) -> float:
+    non_final_turn_count = sum(1 for row in audit_rows if not row.get("is_final_turn", False))
+    return float(
+        sum(int(row.get("actual_resubmitted_old_frames", 0)) for row in audit_rows)
+        / max(1, non_final_turn_count)
+    )
+
+
+def compute_actual_mean_resubmitted_frames(audit_jsonl: str | Path) -> float:
+    """Average actual old frames received across eligible originating turns (`K - 1`)."""
+    audit_rows = [
+        json.loads(line)
+        for line in Path(audit_jsonl).read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    return _actual_mean_resubmitted_frames(audit_rows)
+
+
+def _split_emission_units(text: str, tgt_lang: str) -> List[str]:
+    if not text:
+        return []
+    if tgt_lang.lower() in {"zh", "ja", "ko"}:
+        return [ch for ch in text if not ch.isspace()]
+    return [tok for tok in text.strip().split() if tok]
+
+
+def stream_single_utterance(
+    model: WhisperQwenSTModel,
+    wav: np.ndarray,
+    *,
+    utt_id: str,
+    tgt_lang: str,
+    policy: str,
+    chunk_ms: int = 1000,
+    max_new_tokens: int = 48,
+    probe: Optional[WordCompletenessProbe] = None,
+    observer: Optional[FastDOAObserver] = None,
+    fixed_mean_frames: float = 15.0,
+    max_retain_frames: int = 35,
+    enable_external_tail_truncation: bool = True,
+    max_kv_len: Optional[int] = None,
+    clause_flush_silence_frames: int = 30,
+) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    """Run one full streaming utterance/talk and return `(omnisteval_instance, turn_audit_rows)`."""
+    sr = model.sample_rate
+    spf = model.samples_per_frame  # 320 samples = 20 ms
+    chunk_samples = max(spf, int(round(sr * (chunk_ms / 1000.0))))
+    total_samples = len(wav)
+
+    if policy == "selective_retain" and (probe is None or observer is None):
+        raise ValueError("`selective_retain` requires both a probe and an attention observer.")
+    if enable_external_tail_truncation and (probe is None or observer is None):
+        raise ValueError(
+            "Shared external tail truncation requires both a probe and an attention observer "
+            "for every policy."
+        )
+
+    state = model.init_streaming_state(tgt_lang)
+    fixed_ctrl = (
+        FixedBudgetHoldbackController(mean_retain_frames=fixed_mean_frames)
+        if policy in {"fixed_holdback", "repeated_input"}
+        else None
+    )
+
+    carried_samples = 0
+    cursor = 0
+    turn_idx = 0
+    prev_ca_finish_ms = 0.0
+
+    emitted_text_parts: List[str] = []
+    emitted_units: List[str] = []
+    emission_cu_ms: List[float] = []
+    emission_ca_ms: List[float] = []
+    turn_audits: List[Dict[str, Any]] = []
+    char_cursor = 0
+
+    while cursor < total_samples or (turn_idx == 0 and total_samples == 0):
+        next_cursor = min(total_samples, cursor + chunk_samples)
+        is_final_turn = next_cursor >= total_samples
+        new_samples = next_cursor - cursor
+
+        # Exact LLM input span for this turn: `[cursor - carried_samples, next_cursor)`
+        actual_resubmitted_old_frames = int(round(carried_samples / float(spf)))
+        cur_samples = carried_samples + new_samples
+        context_wav = wav[:next_cursor]
+        chunk_end_ms = 1000.0 * (next_cursor / float(sr))
+
+        synchronize_device(model.device)
+        t0 = time.perf_counter()
+
+        raw_whisper_states, adapted_embeds = model.encode_speech_with_raw_states(
+            context_wav=context_wav,
+            cur_samples=cur_samples,
+        )
+        S = int(adapted_embeds.shape[1])
+
+        # Run one shared acoustic boundary analysis for truncation and policy diagnostics.
+        boundary_info = None
+        if probe is not None and S > 0:
+            p_b, p_u, p_a = probe.predict_probs(raw_whisper_states)
+            boundary_info = extract_tail_boundary_candidates(
+                p_b[0].cpu(),
+                p_u[0].cpu(),
+                p_a[0].cpu(),
+            )
+
+        draft_out = model.draft_turn(
+            state=state,
+            adapted_speech_embeds=adapted_embeds,
+            observer=observer if policy == "selective_retain" or enable_external_tail_truncation else None,
+            max_new_tokens=max_new_tokens,
+            is_final_turn=is_final_turn,
+        )
+
+        # Policy decision: how many draft tokens to commit & how many tail frames to retain
+        boundary_decision = None
+        has_attention_evidence = draft_out.draft_to_audio_attn is not None
+        if not is_final_turn and boundary_info is not None:
+            if enable_external_tail_truncation and not has_attention_evidence:
+                raise RuntimeError("Shared external tail truncation requires draft-to-audio attention.")
+            attn_mat = (
+                draft_out.draft_to_audio_attn
+                if has_attention_evidence
+                else torch.zeros((len(draft_out.draft_token_ids), S), dtype=torch.float32)
+            )
+            boundary_decision = coordinate_text_commit_and_tail_retention(
+                draft_token_ids=draft_out.draft_token_ids,
+                draft_token_probs=draft_out.draft_token_probs,
+                draft_to_audio_attn=attn_mat,
+                boundary_info=boundary_info,
+                allow_external_draft_truncation=enable_external_tail_truncation,
+                stop_reason=draft_out.stop_reason,
+                max_retain_audio_frames=max_retain_frames,
+                clause_flush_silence_frames=clause_flush_silence_frames,
+            )
+        if enable_external_tail_truncation and not is_final_turn and boundary_decision is None:
+            raise RuntimeError("Shared external tail truncation requires per-turn boundary evidence.")
+
+        pre_tail_safe_eos = bool(
+            boundary_decision is not None
+            and boundary_decision.pre_tail_safe_eos
+            and (has_attention_evidence or not draft_out.draft_token_ids)
+        )
+        if is_final_turn:
+            accepted_ids = draft_out.draft_token_ids
+            planned_retain_frames = 0
+            external_rule_truncated = False
+            clause_pause_flushed = False
+            immediate_eos_wait = (
+                draft_out.stop_reason.value == "eos" and len(draft_out.draft_token_ids) == 0
+            )
+            pre_tail_safe_eos = False
+            consumed_frontier = S
+        elif policy == "no_retain":
+            accepted_count = (
+                boundary_decision.accepted_token_count
+                if boundary_decision is not None
+                else len(draft_out.draft_token_ids)
+            )
+            accepted_ids = draft_out.draft_token_ids[:accepted_count]
+            planned_retain_frames = 0
+            external_rule_truncated = bool(
+                boundary_decision and boundary_decision.external_rule_truncated
+            )
+            clause_pause_flushed = False
+            immediate_eos_wait = (
+                draft_out.stop_reason.value == "eos" and len(draft_out.draft_token_ids) == 0
+            )
+            consumed_frontier = S
+        elif policy in {"fixed_holdback", "repeated_input"}:
+            assert fixed_ctrl is not None
+            accepted_count = (
+                boundary_decision.accepted_token_count
+                if boundary_decision is not None
+                else len(draft_out.draft_token_ids)
+            )
+            accepted_ids = draft_out.draft_token_ids[:accepted_count]
+            planned_retain_frames = min(
+                max_retain_frames,
+                fixed_ctrl.next_holdback_frames(current_total_frames=S, is_final=False),
+            )
+            external_rule_truncated = bool(
+                boundary_decision and boundary_decision.external_rule_truncated
+            )
+            clause_pause_flushed = False
+            immediate_eos_wait = (
+                draft_out.stop_reason.value == "eos" and len(draft_out.draft_token_ids) == 0
+            )
+            consumed_frontier = max(0, S - planned_retain_frames)
+        elif policy == "selective_retain":
+            if boundary_decision is None:
+                raise RuntimeError("`selective_retain` requires per-turn boundary evidence.")
+            commit_plan = plan_coordinated_commit_and_retention(
+                speech_embeds=adapted_embeds,
+                draft_token_ids=draft_out.draft_token_ids,
+                accepted_token_count=boundary_decision.accepted_token_count,
+                retain_audio_frames=boundary_decision.retain_audio_frames,
+                current_num_samples=cur_samples,
+                samples_per_frame=spf,
+                is_final=False,
+            )
+            accepted_ids = (
+                commit_plan.committed_token_ids[0].tolist()
+                if commit_plan.committed_token_ids.numel() > 0
+                else []
+            )
+            planned_retain_frames = int(commit_plan.actual_resubmitted_frames)
+            external_rule_truncated = boundary_decision.external_rule_truncated
+            clause_pause_flushed = boundary_decision.clause_pause_flushed
+            immediate_eos_wait = boundary_decision.immediate_eos_wait
+            consumed_frontier = boundary_decision.consumed_audio_frontier
+        else:
+            raise ValueError(f"Unknown policy: {policy}")
+
+        keep_audio_frames = (
+            S if policy == "repeated_input" else max(0, S - planned_retain_frames)
+        )
+        model.commit_turn(
+            state=state,
+            adapted_speech_embeds=adapted_embeds,
+            accepted_token_ids=accepted_ids,
+            keep_audio_frames=keep_audio_frames,
+            max_kv_len=max_kv_len,
+            **({"is_final_turn": is_final_turn} if getattr(model, "explicit_end_of_speech", False) else {}),
+        )
+
+        synchronize_device(model.device)
+        turn_compute_ms = 1000.0 * (time.perf_counter() - t0)
+        ca_time_ms = max(prev_ca_finish_ms, chunk_end_ms) + turn_compute_ms
+        prev_ca_finish_ms = ca_time_ms
+
+        accepted_text = model.tokenizer.decode(accepted_ids, skip_special_tokens=True)
+        char_start = char_cursor
+        if accepted_text:
+            emitted_text_parts.append(accepted_text)
+            char_cursor += len(accepted_text)
+            units = _split_emission_units(accepted_text, tgt_lang)
+            emitted_units.extend(units)
+            emission_cu_ms.extend([chunk_end_ms] * len(units))
+            emission_ca_ms.extend([ca_time_ms] * len(units))
+        char_end = char_cursor
+
+        last_active_f = boundary_info.last_active_speech_frame if boundary_info is not None else S
+        cut_in_unfinished = bool(boundary_info.cut_in_unfinished_word) if boundary_info is not None else False
+        # v4.1 Long-Pause Unconsumed Word Audit flag:
+        # Did a >=600ms trailing pause flush while >=4 frames (80ms) of active speech remained unconsumed?
+        long_pause_unconsumed_flag = bool(
+            clause_pause_flushed and (last_active_f - consumed_frontier >= 4)
+        )
+
+        turn_audits.append(
+            {
+                "utt_id": utt_id,
+                "policy": policy,
+                "turn_idx": turn_idx,
+                "is_final_turn": is_final_turn,
+                "end_of_speech_prompt": is_final_turn and getattr(model, "explicit_end_of_speech", False),
+                "chunk_start_ms": 1000.0 * (cursor / float(sr)),
+                "chunk_end_ms": chunk_end_ms,
+                "num_audio_frames_in_turn": S,
+                "actual_resubmitted_old_frames": actual_resubmitted_old_frames,
+                "planned_retain_frames": int(planned_retain_frames),
+                "committed_audio_frames": int(keep_audio_frames),
+                "stop_reason": draft_out.stop_reason.value,
+                "model_emitted_eos": draft_out.stop_reason.value == "eos",
+                "immediate_eos_wait": bool(immediate_eos_wait),
+                "pre_tail_safe_eos": bool(pre_tail_safe_eos),
+                "external_rule_truncated": bool(external_rule_truncated),
+                "clause_pause_flushed": bool(clause_pause_flushed),
+                "long_pause_unconsumed_flag": long_pause_unconsumed_flag,
+                "cut_in_unfinished_word": cut_in_unfinished,
+                "last_active_speech_frame": int(last_active_f),
+                "consumed_audio_frontier": int(consumed_frontier),
+                "raw_draft_tokens": len(draft_out.draft_token_ids),
+                "accepted_tokens": len(accepted_ids),
+                "accepted_text": accepted_text,
+                "char_start": char_start,
+                "char_end": char_end,
+                "turn_compute_ms": round(turn_compute_ms, 2),
+            }
+        )
+
+        carried_samples = min(cur_samples, int(planned_retain_frames) * spf)
+        cursor = next_cursor
+        turn_idx += 1
+        if is_final_turn:
+            break
+
+    full_prediction = "".join(emitted_text_parts).strip()
+    omnisteval_instance = {
+        "index": utt_id,
+        "prediction": full_prediction,
+        "delays": emission_cu_ms,
+        "elapsed": emission_ca_ms,
+        "source_length": 1000.0 * (total_samples / float(sr)),
+        "units": emitted_units,
+    }
+    return omnisteval_instance, turn_audits
+
+
+def run_stage1_dataset(
+    model: WhisperQwenSTModel,
+    records: Sequence[Dict[str, Any]],
+    *,
+    output_dir: Path,
+    tgt_lang: str,
+    policy: str,
+    chunk_ms: int = 1000,
+    max_new_tokens: int = 48,
+    probe: Optional[WordCompletenessProbe] = None,
+    observer: Optional[FastDOAObserver] = None,
+    fixed_mean_frames: float = 15.0,
+    max_retain_frames: int = 35,
+    enable_external_tail_truncation: bool = True,
+    max_kv_len: Optional[int] = None,
+    streaming_prompt_mode: str = "standard",
+) -> Dict[str, Any]:
+    """Run one full policy over a manifest and write all logs to `output_dir`."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    omni_path = output_dir / "instances.omnisteval.jsonl"
+    audit_path = output_dir / "turn_audit.jsonl"
+
+    all_audits: List[Dict[str, Any]] = []
+    omni_lines: List[str] = []
+    audit_lines: List[str] = []
+
+    for idx, rec in enumerate(records):
+        utt_id = str(rec.get("id") or rec.get("utt_id") or f"utt_{idx:05d}")
+        wav = load_wav_segment(
+            rec["wav_path"],
+            offset_sec=float(rec.get("offset_sec", 0.0)),
+            duration_sec=rec.get("duration_sec"),
+        )
+        inst, audits = stream_single_utterance(
+            model=model,
+            wav=wav,
+            utt_id=utt_id,
+            tgt_lang=tgt_lang,
+            policy=policy,
+            chunk_ms=chunk_ms,
+            max_new_tokens=max_new_tokens,
+            probe=probe,
+            observer=observer,
+            fixed_mean_frames=fixed_mean_frames,
+            max_retain_frames=max_retain_frames,
+            enable_external_tail_truncation=enable_external_tail_truncation,
+            max_kv_len=max_kv_len,
+        )
+        omni_lines.append(json.dumps(inst, ensure_ascii=False))
+        for a in audits:
+            all_audits.append(a)
+            audit_lines.append(json.dumps(a, ensure_ascii=False))
+
+    omni_path.write_text("\n".join(omni_lines) + ("\n" if omni_lines else ""), encoding="utf-8")
+    audit_path.write_text("\n".join(audit_lines) + ("\n" if audit_lines else ""), encoding="utf-8")
+
+    summary = summarize_stage1_run(
+        records,
+        all_audits,
+        policy=policy,
+        tgt_lang=tgt_lang,
+        chunk_ms=chunk_ms,
+        peak_mem_gb=peak_memory_gb(model.device),
+        streaming_prompt_mode=streaming_prompt_mode,
+        whisper_padding_mask=getattr(model, "whisper_padding_mask", False),
+        whisper_left_context_ms=getattr(model, "whisper_left_context_ms", -1),
+        whisper_do_normalize=getattr(model, "whisper_do_normalize", False),
+    )
+    (output_dir / "run_summary.json").write_text(
+        json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return summary
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    parser = argparse.ArgumentParser(description="Stage 1 Controlled Streaming Runner.")
+    parser.add_argument("--manifest-jsonl", required=True)
+    parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--whisper-path", required=True)
+    parser.add_argument("--qwen-path", required=True)
+    parser.add_argument("--simulsense-dir", required=True)
+    parser.add_argument("--tgt-lang", required=True, choices=["zh", "de", "ja", "fr", "es"])
+    parser.add_argument(
+        "--policy",
+        required=True,
+        choices=["no_retain", "repeated_input", "fixed_holdback", "selective_retain"],
+    )
+    parser.add_argument("--probe-ckpt", default="")
+    parser.add_argument("--heads-json", default="")
+    parser.add_argument("--chunk-ms", type=int, default=1000)
+    parser.add_argument("--max-new-tokens", type=int, default=48)
+    parser.add_argument("--fixed-mean-frames", type=float, default=15.0)
+    parser.add_argument(
+        "--match-budget-from",
+        default="",
+        help="Path to selective_retain turn_audit.jsonl to auto-match actual LLM-input old frames!",
+    )
+    parser.add_argument("--max-retain-frames", type=int, default=35)
+    parser.add_argument("--disable-external-truncation", action="store_true")
+    parser.add_argument("--max-kv-len", type=int, default=0)
+    parser.add_argument("--multiturn-adapter-dir", default="")
+    parser.add_argument("--joint-sft-checkpoint", default="")
+    parser.add_argument("--explicit-end-of-speech", action="store_true")
+    parser.add_argument("--max-samples", type=int, default=0)
+    parser.add_argument("--shard-idx", type=int, default=0)
+    parser.add_argument("--num-shards", type=int, default=1)
+    parser.add_argument(
+        "--streaming-prompt-mode",
+        choices=["standard", "new_speech_only"],
+        default="standard",
+    )
+    parser.add_argument("--device", default="auto")
+    parser.add_argument("--whisper-padding-mask", action="store_true")
+    parser.add_argument("--whisper-left-context-ms", type=int, default=-1)
+    parser.add_argument("--whisper-do-normalize", action="store_true")
+    args = parser.parse_args()
+
+    if args.joint_sft_checkpoint:
+        sys.modules.setdefault("bitsandbytes", None)
+
+    if args.num_shards <= 0 or not 0 <= args.shard_idx < args.num_shards:
+        parser.error("require num-shards > 0 and 0 <= shard-idx < num-shards")
+
+    dev = resolve_device(args.device)
+    model = WhisperQwenSTModel.from_simulsense_dir(
+        whisper_path=args.whisper_path,
+        qwen_path=args.qwen_path,
+        simulsense_dir=args.simulsense_dir,
+        device=dev,
+        streaming_prompt_mode=args.streaming_prompt_mode,
+        whisper_padding_mask=args.whisper_padding_mask,
+        whisper_left_context_ms=args.whisper_left_context_ms,
+        whisper_do_normalize=args.whisper_do_normalize,
+        multiturn_adapter_dir=args.multiturn_adapter_dir or None,
+        joint_sft_checkpoint=args.joint_sft_checkpoint or None,
+        explicit_end_of_speech=args.explicit_end_of_speech,
+    )
+
+    probe = load_probe_checkpoint(args.probe_ckpt, dev) if args.probe_ckpt else None
+    observer = (
+        FastDOAObserver(load_selected_heads(args.heads_json))
+        if args.heads_json
+        else None
+    )
+
+    fixed_mean = args.fixed_mean_frames
+    if args.policy in {"fixed_holdback", "repeated_input"} and args.match_budget_from:
+        fixed_mean = compute_actual_mean_resubmitted_frames(args.match_budget_from)
+        logger.info(
+            "Auto-matched fixed_holdback target budget to selective_retain actual LLM-input mean: %.2f frames",
+            fixed_mean,
+        )
+
+    records = [
+        json.loads(ln)
+        for ln in Path(args.manifest_jsonl).read_text(encoding="utf-8").splitlines()
+        if ln.strip()
+    ]
+    if args.max_samples > 0:
+        records = records[: args.max_samples]
+    records = partition_records(records, args.shard_idx, args.num_shards)
+
+    summary = run_stage1_dataset(
+        model=model,
+        records=records,
+        output_dir=Path(args.output_dir),
+        tgt_lang=args.tgt_lang,
+        policy=args.policy,
+        chunk_ms=args.chunk_ms,
+        max_new_tokens=args.max_new_tokens,
+        probe=probe,
+        observer=observer,
+        fixed_mean_frames=fixed_mean,
+        max_retain_frames=args.max_retain_frames,
+        enable_external_tail_truncation=not args.disable_external_truncation,
+        max_kv_len=args.max_kv_len if args.max_kv_len > 0 else None,
+        streaming_prompt_mode=args.streaming_prompt_mode,
+    )
+    summary["shard_idx"] = args.shard_idx
+    summary["num_shards"] = args.num_shards
+    summary["multiturn_adapter_dir"] = args.multiturn_adapter_dir or None
+    summary["joint_sft_checkpoint"] = args.joint_sft_checkpoint or None
+    summary["explicit_end_of_speech"] = args.explicit_end_of_speech
+    summary["external_tail_truncation_enabled"] = not args.disable_external_truncation
+    summary["max_new_tokens"] = args.max_new_tokens
+    (Path(args.output_dir) / "run_summary.json").write_text(
+        json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

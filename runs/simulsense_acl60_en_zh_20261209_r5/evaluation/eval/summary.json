@@ -1,0 +1,18 @@
+{
+  "complete": true,
+  "sessions": 5,
+  "reference_rows": 416,
+  "alignment_groups": 391,
+  "bleu_signature": "nrefs:1|case:mixed|eff:no|tok:zh|smooth:exp|version:2.6.0",
+  "BLEU_scope": "vecalign_groups_including_nulls",
+  "metrics": {
+    "BLEU": 40.404584139000065,
+    "XCOMET_XXL": 0.670109802652198,
+    "AL_ms": 3019.5380013400227,
+    "LAAL_ms": 3116.0651662716673,
+    "AL_CA_ms": 5789.533582021871,
+    "LAAL_CA_ms": 5861.195208741644,
+    "RTF": 0.4015534077771615
+  },
+  "xcomet_scope": "vecalign_alignment_group_macro_including_empty_hypothesis"
+}

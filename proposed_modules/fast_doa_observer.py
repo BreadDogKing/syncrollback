@@ -1,0 +1,474 @@
+"""Fast-DOA Alignment, Explicit Stop Observables, & Contiguous Prosody-Preserving Retention (v4.1 Final).
+
+Incorporates both Peer-Review Diagnostics AND Critical Speech/RL Safeguards:
+1. Observable Stop Actions vs. Trivial Dialogue-EOS Base Rate:
+   - `stop_reason in {EOS, MAX_TOKENS, END_OF_STREAM}` & `model_emitted_eos` exclude `MAX_TOKENS` cap hits.
+   - Because dialogue LLMs emit `<|im_end|>` (`EOS`) on ~99.8% of turns (even after hallucinating half-words!),
+     we explicitly expose the two TRUE waiting observables:
+       * `immediate_eos_wait`: emitted `EOS` at step 0 (`raw_draft_token_count == 0`);
+       * `pre_tail_safe_eos`: emitted `EOS` AND the model's raw draft completely avoided grounding in the
+         broken mid-word tail without needing external truncation!
+2. Prosody-Preserving Clause Flush on Long Pauses (`>= 600ms`, `clause_flush_silence_frames = 30`):
+   - Never excises interior silence to splice two non-adjacent audio spans together (which destroys
+     sentence-boundary prosody and distorts continuous waveform timestamps!).
+   - Instead, when trailing silence reaches `>= 600ms` (a true prosodic clause/utterance endpoint), triggers
+     `clause_pause_flushed = True` (`retain_audio_frames = 0`, flushing the completed clause cleanly);
+     for short `< 600ms` intra-phrase pauses, retains a 100% contiguous suffix `[relisten_start_frame, S)`.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from enum import Enum
+from typing import Callable, Sequence
+
+import torch
+import torch.nn.functional as F
+from torch import Tensor
+
+from .word_completeness_probe import CandidateBoundary, TailBoundaryCandidates
+
+
+class GenerationStopReason(str, Enum):
+    """Observable reason why autoregressive generation terminated on Turn `k`."""
+
+    EOS = "eos"
+    MAX_TOKENS = "max_tokens"
+    END_OF_STREAM = "end_of_stream"
+
+
+@dataclass(frozen=True)
+class CoordinatedBoundaryDecision:
+    """Complete per-turn record of model stopping observables and contiguous tail retention."""
+
+    stop_reason: GenerationStopReason
+    model_emitted_eos: bool          # Necessary condition (`stop_reason == EOS`), excludes `MAX_TOKENS`
+    immediate_eos_wait: bool         # True zero-token wait (`model_emitted_eos and raw_draft == 0`)
+    pre_tail_safe_eos: bool          # Emitted `EOS` AND raw draft avoided broken tail without external cut!
+    clause_pause_flushed: bool       # True iff `>= 600ms` trailing pause triggered clean clause flush
+    raw_draft_token_count: int
+    accepted_token_count: int
+    external_rule_truncated: bool
+    tail_relisten_justified: bool
+    consumed_audio_frontier: int
+    relisten_start_frame: int        # Contiguous suffix `[relisten_start_frame, S)` enters Turn `k+1`
+    retain_audio_frames: int         # `S - relisten_start_frame`
+    high_conf_anticipation_used: bool
+    per_token_tail_mass: list[float]
+    per_token_peak_frame: list[int]
+
+
+def compute_tail_attention_mass(
+    draft_to_audio_attn: Tensor,
+    protected_tail_frames: int,
+    *,
+    median_filter_width: int = 3,
+    eps: float = 1e-8,
+) -> tuple[Tensor, Tensor]:
+    """Compute per-token `TailMass` on `[S - protected_tail_frames, S)` and smoothed peak frame."""
+    if draft_to_audio_attn.ndim != 2:
+        raise ValueError(
+            f"Expected 2D (M, S) attention matrix, got {tuple(draft_to_audio_attn.shape)}."
+        )
+    num_tokens, num_audio = draft_to_audio_attn.shape
+    device = draft_to_audio_attn.device
+    if num_tokens == 0 or num_audio == 0:
+        empty_f = torch.empty(0, dtype=torch.float32, device=device)
+        empty_i = torch.empty(0, dtype=torch.long, device=device)
+        return empty_f, empty_i
+
+    attn = draft_to_audio_attn.float().clamp_min(0.0)
+    if median_filter_width > 1 and num_audio >= median_filter_width:
+        pad = median_filter_width // 2
+        padded = F.pad(attn.unsqueeze(1), (pad, pad), mode="replicate").squeeze(1)
+        windows = padded.unfold(dimension=-1, size=median_filter_width, step=1)
+        smoothed = windows.median(dim=-1).values
+    else:
+        smoothed = attn
+
+    peak_frames = smoothed.argmax(dim=-1)
+    if protected_tail_frames <= 0:
+        return torch.zeros(num_tokens, dtype=torch.float32, device=device), peak_frames
+
+    cutoff = max(0, num_audio - int(protected_tail_frames))
+    total_audio_mass = attn.sum(dim=-1).clamp_min(eps)
+    tail_mass = attn[:, cutoff:].sum(dim=-1) / total_audio_mass
+    return tail_mass, peak_frames
+
+
+def estimate_consumed_audio_frontier(
+    committed_to_audio_attn: Tensor,
+    *,
+    coverage_quantile: float = 0.85,
+    eps: float = 1e-8,
+) -> int:
+    """Estimate rightmost audio frame `s_cov` (`0 <= s_cov <= S`) consumed by committed tokens."""
+    if committed_to_audio_attn.ndim != 2:
+        raise ValueError("committed_to_audio_attn must have shape (N_committed, S).")
+    num_committed, num_audio = committed_to_audio_attn.shape
+    if num_committed == 0 or num_audio == 0:
+        return 0
+
+    attn = committed_to_audio_attn.float().clamp_min(0.0)
+    row_sums = attn.sum(dim=-1, keepdim=True)
+    valid_rows = row_sums.squeeze(-1) > eps
+    if not bool(valid_rows.any().item()):
+        return 0
+
+    norm_attn = attn[valid_rows] / row_sums[valid_rows].clamp_min(eps)
+    cdf = torch.cumsum(norm_attn, dim=-1)
+    reached = (cdf >= float(coverage_quantile)).float()
+    quantile_frames = reached.argmax(dim=-1)
+    return min(num_audio, int(quantile_frames.max().item()) + 1)
+
+
+def select_contiguous_relisten_start(
+    num_audio_frames: int,
+    consumed_frontier: int,
+    boundary_info: TailBoundaryCandidates,
+    *,
+    max_retain_audio_frames: int = 35,
+    min_unconsumed_phrase_frames: int = 4,
+    clause_flush_silence_frames: int = 30,
+    snap_tolerance_frames: int = 4,
+    conv_margin_frames: int = 1,
+) -> tuple[int, bool]:
+    """Select contiguous `[relisten_start_frame, S)` start index and `clause_pause_flushed` flag.
+
+    Prosodic Clause-Flush Rule (`clause_flush_silence_frames = 30` -> `600ms`):
+        If trailing silence `num_audio_frames - last_active_speech_frame >= 30` (`>= 600ms`),
+        the speaker has completed an utterance/clause pause! Rather than splicing across a 600ms+
+        silence gap (which corrupts prosody and time alignment) or wasting 35 frames on dead silence,
+        we flush the completed clause (`relisten_start = S`, `clause_pause_flushed = True`).
+    """
+    if num_audio_frames <= 0:
+        return 0, False
+
+    speech_end = min(num_audio_frames, max(0, int(boundary_info.last_active_speech_frame)))
+    trailing_silence = max(0, num_audio_frames - speech_end)
+
+    if (not boundary_info.cut_in_unfinished_word) and trailing_silence >= int(clause_flush_silence_frames):
+        return num_audio_frames, True
+
+    unconsumed_active = max(0, speech_end - int(consumed_frontier))
+    need_midword = boundary_info.cut_in_unfinished_word and (boundary_info.unfinished_tail_frames > 0)
+    need_phrase = unconsumed_active >= int(min_unconsumed_phrase_frames)
+
+    if not need_midword and not need_phrase:
+        return num_audio_frames, False
+
+    min_allowed_start = max(0, num_audio_frames - int(max_retain_audio_frames))
+    desired_starts: list[int] = []
+    if need_midword:
+        desired_starts.append(max(0, num_audio_frames - int(boundary_info.unfinished_tail_frames)))
+    if need_phrase:
+        desired_starts.append(max(0, int(consumed_frontier)))
+
+    target_start = max(min_allowed_start, min(desired_starts))
+
+    snap_lo = max(min_allowed_start, target_start - int(snap_tolerance_frames) * 2)
+    snap_hi = min(num_audio_frames - 1, target_start + int(snap_tolerance_frames))
+    viable: list[CandidateBoundary] = [
+        c for c in boundary_info.candidates if snap_lo <= c.frame_idx <= snap_hi
+    ]
+    if need_midword:
+        midword_ceiling = num_audio_frames - max(1, int(boundary_info.unfinished_tail_frames) - conv_margin_frames)
+        viable = [c for c in viable if c.frame_idx <= midword_ceiling]
+
+    if viable:
+        best = max(
+            viable,
+            key=lambda c: c.confidence - 0.03 * abs(c.frame_idx - target_start),
+        )
+        chosen_start = max(min_allowed_start, best.frame_idx - max(0, int(conv_margin_frames)))
+        return min(num_audio_frames, chosen_start), False
+
+    return min(num_audio_frames, target_start), False
+
+
+def coordinate_text_commit_and_tail_retention(
+    draft_token_ids: Sequence[int],
+    draft_token_probs: Sequence[float],
+    draft_to_audio_attn: Tensor,
+    *,
+    boundary_info: TailBoundaryCandidates,
+    allow_external_draft_truncation: bool = True,
+    stop_reason: GenerationStopReason | None = None,
+    max_retain_audio_frames: int = 35,
+    min_unconsumed_phrase_frames: int = 4,
+    clause_flush_silence_frames: int = 30,
+    tail_mass_threshold: float = 0.20,
+    min_long_subword_frames: int = 12,
+    high_conf_override_prob: float = 0.92,
+    coverage_quantile: float = 0.85,
+    eos_token_id: int | None = None,
+    is_final: bool = False,
+    is_word_start_fn: Callable[[int, str], bool] | None = None,
+    decode_token_fn: Callable[[int], str] | None = None,
+) -> CoordinatedBoundaryDecision:
+    """Coordinate text commitment and contiguous `[relisten_start_frame, S)` retention."""
+    has_trailing_eos = (
+        eos_token_id is not None
+        and len(draft_token_ids) > 0
+        and draft_token_ids[-1] == eos_token_id
+    )
+    raw_content_len = len(draft_token_ids) - (1 if has_trailing_eos else 0)
+
+    if is_final:
+        resolved_reason = GenerationStopReason.END_OF_STREAM
+    elif stop_reason is not None:
+        resolved_reason = stop_reason
+    elif has_trailing_eos:
+        resolved_reason = GenerationStopReason.EOS
+    else:
+        resolved_reason = GenerationStopReason.MAX_TOKENS
+
+    emitted_eos = resolved_reason == GenerationStopReason.EOS
+    num_audio = int(draft_to_audio_attn.size(1)) if draft_to_audio_attn.ndim == 2 else 0
+    protected_tail = int(boundary_info.unfinished_tail_frames)
+
+    if is_final:
+        return CoordinatedBoundaryDecision(
+            stop_reason=resolved_reason,
+            model_emitted_eos=emitted_eos,
+            immediate_eos_wait=False,
+            pre_tail_safe_eos=False,
+            clause_pause_flushed=False,
+            raw_draft_token_count=raw_content_len,
+            accepted_token_count=raw_content_len,
+            external_rule_truncated=False,
+            tail_relisten_justified=False,
+            consumed_audio_frontier=num_audio,
+            relisten_start_frame=num_audio,
+            retain_audio_frames=0,
+            high_conf_anticipation_used=False,
+            per_token_tail_mass=[0.0] * raw_content_len,
+            per_token_peak_frame=[0] * raw_content_len,
+        )
+
+    if raw_content_len == 0:
+        r_start, flushed = select_contiguous_relisten_start(
+            num_audio_frames=num_audio,
+            consumed_frontier=0,
+            boundary_info=boundary_info,
+            max_retain_audio_frames=max_retain_audio_frames,
+            min_unconsumed_phrase_frames=1,
+            clause_flush_silence_frames=clause_flush_silence_frames,
+        )
+        retain = max(0, num_audio - r_start)
+        return CoordinatedBoundaryDecision(
+            stop_reason=resolved_reason,
+            model_emitted_eos=emitted_eos,
+            immediate_eos_wait=emitted_eos,
+            pre_tail_safe_eos=emitted_eos and boundary_info.cut_in_unfinished_word,
+            clause_pause_flushed=flushed,
+            raw_draft_token_count=0,
+            accepted_token_count=0,
+            external_rule_truncated=False,
+            tail_relisten_justified=retain > 0,
+            consumed_audio_frontier=0,
+            relisten_start_frame=r_start,
+            retain_audio_frames=retain,
+            high_conf_anticipation_used=False,
+            per_token_tail_mass=[],
+            per_token_peak_frame=[],
+        )
+
+    attn_slice = draft_to_audio_attn[:raw_content_len]
+    tail_mass_t, peak_t = compute_tail_attention_mass(attn_slice, protected_tail)
+    tail_mass_list = [float(x) for x in tail_mass_t.detach().cpu().tolist()]
+    peak_list = [int(x) for x in peak_t.detach().cpu().tolist()]
+
+    accepted = raw_content_len
+    truncated = False
+    anticipation_used = False
+    raw_touched_broken_tail = False
+    safe_frontier = max(0, num_audio - protected_tail)
+
+    if protected_tail > 0 and num_audio > 0:
+        for idx in range(raw_content_len):
+            hits_tail = (
+                tail_mass_list[idx] >= tail_mass_threshold or peak_list[idx] >= safe_frontier
+            )
+            if not hits_tail:
+                continue
+
+            raw_touched_broken_tail = True
+            prob = float(draft_token_probs[idx]) if idx < len(draft_token_probs) else 0.0
+            if (
+                protected_tail >= min_long_subword_frames
+                and prob >= high_conf_override_prob
+            ):
+                anticipation_used = True
+                continue
+
+            if allow_external_draft_truncation:
+                accepted = idx
+                truncated = True
+                break
+
+    if (
+        truncated
+        and accepted > 0
+        and accepted < raw_content_len
+        and is_word_start_fn is not None
+        and decode_token_fn is not None
+    ):
+        first_rejected_piece = decode_token_fn(draft_token_ids[accepted])
+        while accepted > 0 and not is_word_start_fn(draft_token_ids[accepted], first_rejected_piece):
+            accepted -= 1
+            first_rejected_piece = decode_token_fn(draft_token_ids[accepted])
+
+    consumed_frontier = estimate_consumed_audio_frontier(
+        attn_slice[:accepted],
+        coverage_quantile=coverage_quantile,
+    )
+
+    if anticipation_used and not truncated:
+        r_start, flushed = num_audio, False
+    else:
+        r_start, flushed = select_contiguous_relisten_start(
+            num_audio_frames=num_audio,
+            consumed_frontier=consumed_frontier,
+            boundary_info=boundary_info,
+            max_retain_audio_frames=max_retain_audio_frames,
+            min_unconsumed_phrase_frames=min_unconsumed_phrase_frames,
+            clause_flush_silence_frames=clause_flush_silence_frames,
+        )
+
+    retain_frames = max(0, num_audio - r_start)
+    # True boundary restraint metric: emitted EOS AND raw draft never touched broken tail (or legitimately anticipated)!
+    pre_tail_safe = (
+        emitted_eos
+        and boundary_info.cut_in_unfinished_word
+        and ((not raw_touched_broken_tail) or (anticipation_used and not truncated))
+    )
+
+    return CoordinatedBoundaryDecision(
+        stop_reason=resolved_reason,
+        model_emitted_eos=emitted_eos,
+        immediate_eos_wait=False,
+        pre_tail_safe_eos=pre_tail_safe,
+        clause_pause_flushed=flushed,
+        raw_draft_token_count=raw_content_len,
+        accepted_token_count=accepted,
+        external_rule_truncated=truncated,
+        tail_relisten_justified=retain_frames > 0,
+        consumed_audio_frontier=consumed_frontier,
+        relisten_start_frame=r_start,
+        retain_audio_frames=retain_frames,
+        high_conf_anticipation_used=anticipation_used and not truncated,
+        per_token_tail_mass=tail_mass_list,
+        per_token_peak_frame=peak_list,
+    )
+
+
+class FastDOAObserver:
+    """Lightweight GQA-aware Q/K slice observer compatible with SDPA and `qwen3_raw_kv`."""
+
+    def __init__(self, selected_heads: Sequence[tuple[int, int]]) -> None:
+        if not selected_heads:
+            raise ValueError("selected_heads must contain at least one (layer_idx, head_idx) pair.")
+        self.selected_heads: list[tuple[int, int]] = [(int(l), int(h)) for l, h in selected_heads]
+        self.heads_by_layer: dict[int, list[int]] = {}
+        for layer_idx, head_idx in self.selected_heads:
+            self.heads_by_layer.setdefault(layer_idx, []).append(head_idx)
+
+        self._audio_start: int = 0
+        self._audio_end: int = 0
+        self._step_head_attns: dict[tuple[int, int], list[Tensor]] = {}
+        self._active: bool = False
+
+    def start_turn(self, audio_start_pos: int, audio_end_pos: int) -> None:
+        if audio_end_pos <= audio_start_pos:
+            raise ValueError(f"Invalid audio span [{audio_start_pos}, {audio_end_pos}).")
+        self._audio_start = int(audio_start_pos)
+        self._audio_end = int(audio_end_pos)
+        self._step_head_attns = {pair: [] for pair in self.selected_heads}
+        self._active = True
+
+    def stop_turn(self) -> None:
+        self._active = False
+
+    @torch.no_grad()
+    def record_rotated_qk(
+        self,
+        layer_idx: int,
+        query_states: Tensor,
+        key_states: Tensor,
+        scaling: float | None = None,
+    ) -> None:
+        if not self._active or layer_idx not in self.heads_by_layer:
+            return
+        if self._audio_end > key_states.size(2):
+            return
+
+        q_last = query_states[:1, :, -1:, :]
+        num_q_heads = int(query_states.size(1))
+        num_kv_heads = int(key_states.size(1))
+        if num_q_heads % num_kv_heads != 0:
+            raise ValueError(f"Incompatible GQA heads: H_q={num_q_heads}, H_kv={num_kv_heads}.")
+        kv_group_size = num_q_heads // num_kv_heads
+        scale = float(scaling) if scaling is not None else 1.0 / math.sqrt(int(query_states.size(-1)))
+
+        for q_head in self.heads_by_layer[layer_idx]:
+            kv_head = q_head // kv_group_size
+            q_vec = q_last[0, q_head].float()
+            k_all = key_states[0, kv_head].float()
+            full_logits = torch.matmul(q_vec, k_all.transpose(0, 1)) * scale
+            full_probs = torch.softmax(full_logits, dim=-1).squeeze(0)
+            audio_probs = full_probs[self._audio_start : self._audio_end].detach()
+            self._step_head_attns[(layer_idx, q_head)].append(audio_probs)
+
+    def collect_draft_to_audio_attention(self, num_generated_tokens: int) -> Tensor:
+        audio_len = max(0, self._audio_end - self._audio_start)
+        if num_generated_tokens <= 0 or audio_len <= 0:
+            return torch.empty((0, audio_len), dtype=torch.float32)
+
+        per_head_mats: list[Tensor] = []
+        for pair in self.selected_heads:
+            steps = self._step_head_attns.get(pair, [])
+            if not steps:
+                continue
+            usable = steps[:num_generated_tokens]
+            mat = torch.stack(usable, dim=0)
+            if mat.size(0) < num_generated_tokens:
+                pad_rows = mat[-1:].expand(num_generated_tokens - mat.size(0), -1)
+                mat = torch.cat([mat, pad_rows], dim=0)
+            per_head_mats.append(mat)
+
+        if not per_head_mats:
+            return torch.zeros((num_generated_tokens, audio_len), dtype=torch.float32)
+
+        return torch.stack(per_head_mats, dim=0).mean(dim=0)
+
+
+def calibrate_top_alignment_heads(
+    all_head_audio_attns: Tensor,
+    gold_frame_spans: Sequence[tuple[int, int]],
+    *,
+    top_k: int = 8,
+    border_tolerance_frames: int = 2,
+) -> list[tuple[int, int]]:
+    """Select Top-K `(layer_idx, head_idx)` alignment heads on word-aligned dev samples."""
+    num_layers, num_heads, num_tokens, num_audio = all_head_audio_attns.shape
+    if len(gold_frame_spans) != num_tokens:
+        raise ValueError("gold_frame_spans length must match N_tokens.")
+
+    scores = torch.zeros((num_layers, num_heads), dtype=torch.float32)
+    peaks = all_head_audio_attns.argmax(dim=-1)
+
+    for tok_idx, (s_f, e_f) in enumerate(gold_frame_spans):
+        lo = max(0, int(s_f) - border_tolerance_frames)
+        hi = min(num_audio, int(e_f) + border_tolerance_frames)
+        if hi <= lo:
+            continue
+        in_span_mass = all_head_audio_attns[:, :, tok_idx, lo:hi].sum(dim=-1)
+        total_audio_mass = all_head_audio_attns[:, :, tok_idx, :].sum(dim=-1).clamp_min(1e-8)
+        hit = ((peaks[:, :, tok_idx] >= lo) & (peaks[:, :, tok_idx] < hi)).float()
+        scores += 0.6 * hit + 0.4 * (in_span_mass / total_audio_mass)
+
+    scores /= max(1, num_tokens)
+    flat_top = torch.topk(scores.reshape(-1), k=min(top_k, num_layers * num_heads)).indices.tolist()
+    return [(idx // num_heads, idx % num_heads) for idx in flat_top]
