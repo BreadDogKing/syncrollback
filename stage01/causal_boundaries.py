@@ -17,14 +17,16 @@ def reference_cut(words, cut):
     return {'category': 'boundary' if boundary else 'silence', 'required': 0, 'main': False}
 
 
-def acoustic_plan(info, frames):
+def acoustic_plan(info, frames, *, margin=1):
+    if type(margin) is not int or margin < 0:
+        raise ValueError("Invalid acoustic margin")
     active = info.cut_in_unfinished_word
     peak = info.candidates[-1].frame_idx if active and info.candidates else None
-    raw = frames - peak + 1 if peak is not None else CAP // 2 if active else 0
+    raw = frames - peak + margin if peak is not None else CAP // 2 if active else 0
     planned = min(frames, CAP, raw)
     if planned != info.unfinished_tail_frames:
         raise ValueError('Probe and policy holdback caps or margins differ')
-    return {'raw_frames': raw, 'peak': peak, 'margin': 1 if peak is not None else 0,
+    return {'raw_frames': raw, 'peak': peak, 'margin': margin if peak is not None else 0,
             'fallback': active and peak is None, 'planned': planned}
 
 

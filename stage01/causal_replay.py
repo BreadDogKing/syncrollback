@@ -26,24 +26,34 @@ def suffix(windows, cursor, end, old):
 
 
 @torch.inference_mode()
-def decision(probe, raw, policy="probe", vad_frames=0):
+def decision(probe, raw, policy="probe", vad_frames=0, *, trigger=0.5, margin=1, diagnostics=False):
+    if not 0 <= trigger <= 1 or not 0 <= vad_frames <= CAP:
+        raise ValueError("Invalid trigger or VAD length")
     p, u, a = (x[0] for x in probe.predict_probs(raw.unsqueeze(0)))
     if not torch.isfinite(torch.stack([p, u, a])).all():
         raise ValueError("Invalid probabilities")
-    vad = bool(a[-1] >= .5)
+    vad = bool(a[-1] >= (trigger if policy in ("vad", "onset") else .5))
+    details = {}
     if policy == "vad":
         plan = dict(planned=vad_frames if vad else 0, peak=None)
     elif policy in ("probe", "onset"):
         info = extract_tail_boundary_candidates(
-            p, u if policy == "probe" else a, a, max_subword_holdback_frames=CAP
+            p, u if policy == "probe" else a, a, max_subword_holdback_frames=CAP,
+            conv_margin_frames=margin, unfinished_cut_threshold=trigger, speech_active_threshold=0.5
         )
-        plan = acoustic_plan(info, len(raw))
+        plan = acoustic_plan(info, len(raw), margin=margin)
+        if diagnostics:
+            details = dict(candidates=[(x.frame_idx, float(x.confidence)) for x in info.candidates],
+                           activity=float(a[-1]))
     else:
         raise ValueError("Unknown detector")
-    return dict(**plan, vad=vad, edge=float(u[-1]))
+    return dict(**plan, **details, vad=vad, edge=float(u[-1]))
 
 
-def replay(records: list, get_windows: Callable, probe, policy="probe", *, total=0, vad_frames=0):
+def replay(records: list, get_windows: Callable, probe, policy="probe", *, total=0, vad_frames=0,
+           trigger=0.5, margin=1, diagnostics=False, mfa_cap=CAP):
+    if not 0 <= mfa_cap <= CAP:
+        raise ValueError("MFA cap outside available windows")
     rows = []
     n = sum(len(r["cuts"]) for r in records)
     for rec in records:
@@ -71,9 +81,10 @@ def replay(records: list, get_windows: Callable, probe, policy="probe", *, total
             if policy == "fixed":
                 plan = dict(planned=fixed_quota(len(rows), total, n), peak=None)
             elif policy == "mfa":
-                plan = dict(planned=min(CAP, ref["required"]), peak=None)
+                plan = dict(planned=min(mfa_cap, ref["required"]), peak=None)
             else:
-                plan = decision(probe, raw, policy, vad_frames)
+                plan = decision(probe, raw, policy, vad_frames, trigger=trigger, margin=margin,
+                                diagnostics=diagnostics)
             peak = plan["peak"]
             rows.append(dict(**ref, **plan, id=rec["id"], talk_id=rec["id"].rsplit("_", 1)[0],
                              encoder_start=origin, slice_start=start, frames=len(raw),

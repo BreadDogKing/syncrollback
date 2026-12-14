@@ -402,3 +402,23 @@ def test_alignment_observer_rejects_missing_rows_and_masked_history():
     empty, _ = obs.finish(0, [0, 2])
     assert empty.shape == (4, 1, 2)
     torch.testing.assert_close(empty, torch.full_like(empty, 0.25))
+
+
+def test_c2_sweep_shares_onset_search_and_accounts_for_margin():
+    from stage01.causal_replay import decision
+
+    class Detector:
+        def predict_probs(self, x):
+            onset = torch.zeros(1, 48)
+            onset[0, 40] = .8
+            return onset, torch.full_like(onset, .6), torch.full_like(onset, .75)
+
+    x = torch.zeros(48, 2)
+    base = decision(Detector(), x)
+    assert base["planned"] == 9
+    assert decision(Detector(), x, margin=3)["planned"] == 11
+    assert decision(Detector(), x, trigger=.7)["planned"] == 0
+    assert decision(Detector(), x, "onset", trigger=.7, margin=3)["planned"] == 11
+    off = decision(Detector(), x, "onset", trigger=.8, diagnostics=True)
+    assert off["planned"] == 0 and off["candidates"][0][0] == 40
+    assert decision(Detector(), x, "vad", 10, trigger=.8)["planned"] == 0

@@ -4,6 +4,10 @@
 
 **建议暂缓扩大实验。** 等预算分配可以提高声学覆盖，但一次性复验的静音误留超限。两个翻译诊断均缺少足够证据证明动态分配能稳定改善按时补译。当前保留未合并原生推理，AlignAtt 仅用于诊断。原 Stage A 延迟判定不变，`pilot_200` 未启动，`confirm50` 继续封存。
 
+## 2026-12-15 更新
+
+[C2 四臂实测与结论](runs/en_zh_960ms_c2_translation_20261215_r1/REPORT.md) 已覆盖 40 场、60 条英中开发样本。等预算下严格完整覆盖在自然组净增 42 个、困难组净增 50 个。策略隐藏的 AI 初评中，按时正确两组均净少 1 个，待独立双语复核。请优先核对[配对表与质量延迟](runs/en_zh_960ms_c2_translation_20261215_r1/TABLES.md)、[审读边界](runs/en_zh_960ms_c2_translation_20261215_r1/REVIEW.md)、[开发曲线](runs/en_zh_960ms_c2_translation_20261215_r1/DEV_CURVE.md)和[同历史分叉](runs/en_zh_960ms_c2_translation_20261215_r1/WITNESS_RESULTS.md)。原准入判定保持。
+
 ## 先看这四项证据
 
 | 评审问题 | 实测及结论边界 | 证据 |
