@@ -1,6 +1,8 @@
 # SyncRollback：评审入口与结果 / Review guide
 
-评审快照：2026-12-13。方法的主问题是：在 LLM **实际重送旧音频帧数**相当时，选择性重听词边界能否比固定留尾更好？必须在接收轮核对非末轮旧帧、单列末轮，并在共享解码协议下报告质量与延迟。下列探索性结果没有回答这项主问题。
+评审快照：2026-12-14。**请先读 [960 ms En→Zh 训练路线评审](runs/en_zh_960ms_lexical_choice_trial_20261214_r1/REVIEW.md)**：请判断是否值得做一次词项偏好对照，或应先改训练目标。新对照尚未运行，没有新候选放行。
+
+方法的主问题是：在 LLM **实际重送旧音频帧数**相当时，选择性重听词边界能否比固定留尾更好？必须在接收轮核对非末轮旧帧、单列末轮，并在共享解码协议下报告质量与延迟。下列探索性结果没有回答这项主问题。
 
 **Reviewer summary.** The native En→Zh SimulSense baseline completed ACL60 dev and eval. The tested 960 ms SFT candidates did not pass their quality/latency gates. The matched-budget comparison is not complete, and En→De lacks required assets in this snapshot. The package contains code and aggregate reports, not weights, datasets, or private review files.
 
@@ -26,7 +28,9 @@
 
 ## 发布快照的测试
 
-在离线 Ascend 镜像容器中、未挂载 NPU 运行 `python3 -m pytest tests/ -v`：174 项通过、10 项失败、9 项报错。17 项需要本快照未包含的旧实验产物；另 2 项在该容器遇到 Ascend 运行时错误。此结果不等于全套通过，也不是新的 910B 实验。
+12 月 14 日增量：在独立发布检出中运行[三组定向 CPU 测试](runs/en_zh_960ms_lexical_choice_trial_20261214_r1/REVIEW.md)，12 项通过、1 项环境警告。未重跑全套或新 NPU 训练。
+
+12 月 13 日基线：在离线 Ascend 镜像容器中、未挂载 NPU 运行 `python3 -m pytest tests/ -v`：174 项通过、10 项失败、9 项报错。17 项需要当时快照未包含的旧实验产物；另 2 项在该容器遇到 Ascend 运行时错误。此结果不等于全套通过，也不是新的 910B 实验。
 
 ## 发布范围
 
