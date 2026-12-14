@@ -1,6 +1,10 @@
 # SyncRollback 评审资料包
 
-**Start here:** [Review guide and results / 评审入口和结果](REVIEW_GUIDE.md). This snapshot includes implementation, reproduction entry points, and aggregate results. It does not include a completed matched-budget comparison; exploratory results do not establish a gain from selective tail re-listening.
+**[阶段成果与评审索引](REVIEW_GUIDE.md)** · 2026-12-14 · En→Zh 960 ms
+
+在相同旧音频预算下，因果 Probe 比固定留尾多完整覆盖 172 个跨块词切点（392/522 对 220/522）。静音误留率 6.74% 超过 5% 上限，独立翻译诊断也未显示稳定的按时补译收益。建议暂缓 `pilot_200`，保持 `confirm50` 封存。
+
+[三线汇总](runs/en_zh_960ms_3track_20261214_r1/REPORT.md) · [因果 Probe 结果](runs/en_zh_960ms_3track_20261214_r1/PROBE_TABLES.md) · [MFA 三臂](runs/en_zh_960ms_3track_20261214_r1/MFA_REPORT.md) · [同卡计时](runs/en_zh_960ms_3track_20261214_r1/ABBA.md) · [AlignAtt 诊断](runs/en_zh_960ms_alignatt_20261214_r1/REPORT.md)
 
 下面四项是方法设计和代码覆盖的反例，不是正式数据集上的效果结论：
 
