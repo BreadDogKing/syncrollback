@@ -58,6 +58,7 @@ from proposed_modules.word_completeness_probe import (  # noqa: E402
 )
 from stage01.stage1_sharding import partition_records, summarize_stage1_run  # noqa: E402
 from stage01.train_probe import load_wav_segment  # noqa: E402
+from stage01.causal_boundaries import CAP, CHUNK, FRAME, acoustic_plan, reference_cut
 
 logger = logging.getLogger(__name__)
 
@@ -78,9 +79,11 @@ def load_selected_heads(heads_json: str | Path) -> List[Tuple[int, int]]:
 
 def _actual_mean_resubmitted_frames(audit_rows: Sequence[Dict[str, Any]]) -> float:
     non_final_turn_count = sum(1 for row in audit_rows if not row.get("is_final_turn", False))
+    if not non_final_turn_count:
+        raise ValueError('No receiving turns for budget matching')
     return float(
         sum(int(row.get("actual_resubmitted_old_frames", 0)) for row in audit_rows)
-        / max(1, non_final_turn_count)
+        / non_final_turn_count
     )
 
 
@@ -118,12 +121,30 @@ def stream_single_utterance(
     enable_external_tail_truncation: bool = True,
     max_kv_len: Optional[int] = None,
     clause_flush_silence_frames: int = 30,
+    word_intervals: Optional[Sequence[Sequence[int]]] = None,
+    mfa_error: Optional[str] = None,
+    fixed_quotas: Optional[Sequence[int]] = None,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
     """Run one full streaming utterance/talk and return `(omnisteval_instance, turn_audit_rows)`."""
     sr = model.sample_rate
     spf = model.samples_per_frame  # 320 samples = 20 ms
     chunk_samples = max(spf, int(round(sr * (chunk_ms / 1000.0))))
     total_samples = len(wav)
+    if fixed_quotas is not None:
+        if (policy not in {"fixed_holdback", "repeated_input"}
+                or len(fixed_quotas) != max(0, (total_samples - 1) // chunk_samples)
+                or any(not 0 <= n <= max_retain_frames for n in fixed_quotas)):
+            raise ValueError("Invalid predetermined fixed quotas")
+    independent = policy in {'probe_only', 'mfa_word_holdback'}
+    if independent:
+        if enable_external_tail_truncation or observer is not None:
+            raise ValueError('Independent policies forbid truncation and observer')
+        if (policy == 'probe_only') != (probe is not None):
+            raise ValueError('Only probe_only requires a probe')
+        if (chunk_samples, spf, max_retain_frames) != (CHUNK, FRAME, CAP):
+            raise ValueError('Exploratory policies require 960 ms, 20 ms frames and cap 35')
+        if policy == 'mfa_word_holdback' and not word_intervals and not mfa_error:
+            raise ValueError('Missing MFA input without an exclusion reason')
 
     if policy == "selective_retain" and (probe is None or observer is None):
         raise ValueError("`selective_retain` requires both a probe and an attention observer.")
@@ -171,15 +192,31 @@ def stream_single_utterance(
             cur_samples=cur_samples,
         )
         S = int(adapted_embeds.shape[1])
+        slice_info = getattr(model, "last_speech_slice", None)
+        received = {}
+        if slice_info and cur_samples:
+            origin = slice_info["encoder_start_sample"]
+            raw_start = origin + slice_info["raw_start_frame"] * spf
+            if (S != int(raw_whisper_states.shape[1])
+                    or S != slice_info["raw_end_frame"] - slice_info["raw_start_frame"]):
+                raise ValueError("Raw and adapted speech lengths disagree")
+            old = min(S, max(0, (cursor - raw_start) // spf))
+            actual_resubmitted_old_frames = old
+            received = dict(**slice_info, raw_slice_start_sample=raw_start, adapted_valid_frames=S,
+                            llm_old_end_sample=raw_start + old * spf, carried_samples=carried_samples,
+                            whisper_left_context=cursor - carried_samples - origin,
+                            rounding_samples=raw_start + S * spf - next_cursor)
 
         # Run one shared acoustic boundary analysis for truncation and policy diagnostics.
         boundary_info = None
-        if probe is not None and S > 0:
+        selection = {}
+        if probe is not None and S > 0 and not (independent and is_final_turn):
             p_b, p_u, p_a = probe.predict_probs(raw_whisper_states)
             boundary_info = extract_tail_boundary_candidates(
                 p_b[0].cpu(),
                 p_u[0].cpu(),
                 p_a[0].cpu(),
+                max_subword_holdback_frames=CAP,
             )
 
         draft_out = model.draft_turn(
@@ -193,7 +230,7 @@ def stream_single_utterance(
         # Policy decision: how many draft tokens to commit & how many tail frames to retain
         boundary_decision = None
         has_attention_evidence = draft_out.draft_to_audio_attn is not None
-        if not is_final_turn and boundary_info is not None:
+        if not independent and not is_final_turn and boundary_info is not None:
             if enable_external_tail_truncation and not has_attention_evidence:
                 raise RuntimeError("Shared external tail truncation requires draft-to-audio attention.")
             attn_mat = (
@@ -229,6 +266,20 @@ def stream_single_utterance(
             )
             pre_tail_safe_eos = False
             consumed_frontier = S
+        elif independent:
+            if policy == 'probe_only':
+                selection = acoustic_plan(boundary_info, S)
+            else:
+                reference = reference_cut(word_intervals, next_cursor)
+                required = reference['required'] or 0
+                selection = dict(raw_frames=required, planned=min(required, CAP, S),
+                                 fallback=not word_intervals, reason=mfa_error,
+                                 insufficient=required > min(CAP, S))
+            planned_retain_frames = selection['planned']
+            accepted_ids = draft_out.draft_token_ids
+            external_rule_truncated = clause_pause_flushed = False
+            immediate_eos_wait = draft_out.stop_reason.value == 'eos' and not accepted_ids
+            consumed_frontier = S - planned_retain_frames
         elif policy == "no_retain":
             accepted_count = (
                 boundary_decision.accepted_token_count
@@ -255,7 +306,8 @@ def stream_single_utterance(
             accepted_ids = draft_out.draft_token_ids[:accepted_count]
             planned_retain_frames = min(
                 max_retain_frames,
-                fixed_ctrl.next_holdback_frames(current_total_frames=S, is_final=False),
+                fixed_ctrl.next_holdback_frames(current_total_frames=S, is_final=False)
+                if fixed_quotas is None else min(S, fixed_quotas[turn_idx]),
             )
             external_rule_truncated = bool(
                 boundary_decision and boundary_decision.external_rule_truncated
@@ -350,6 +402,13 @@ def stream_single_utterance(
                 "last_active_speech_frame": int(last_active_f),
                 "consumed_audio_frontier": int(consumed_frontier),
                 "raw_draft_tokens": len(draft_out.draft_token_ids),
+                "selection": selection,
+                "raw_draft_ids": list(draft_out.draft_token_ids),
+                "accepted_ids": list(accepted_ids),
+                **received,
+                "received_start_sample": cursor - carried_samples,
+                "new_start_sample": cursor,
+                "end_sample": next_cursor,
                 "accepted_tokens": len(accepted_ids),
                 "accepted_text": accepted_text,
                 "char_start": char_start,
@@ -413,6 +472,8 @@ def run_stage1_dataset(
             model=model,
             wav=wav,
             utt_id=utt_id,
+            word_intervals=rec.get('word_intervals') if policy == 'mfa_word_holdback' else None,
+            mfa_error=rec.get('mfa_error') if policy == 'mfa_word_holdback' else None,
             tgt_lang=tgt_lang,
             policy=policy,
             chunk_ms=chunk_ms,
@@ -462,7 +523,7 @@ def main() -> None:
     parser.add_argument(
         "--policy",
         required=True,
-        choices=["no_retain", "repeated_input", "fixed_holdback", "selective_retain"],
+        choices=["no_retain", "repeated_input", "fixed_holdback", "selective_retain", "probe_only", "mfa_word_holdback"],
     )
     parser.add_argument("--probe-ckpt", default="")
     parser.add_argument("--heads-json", default="")

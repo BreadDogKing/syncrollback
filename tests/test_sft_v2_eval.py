@@ -122,12 +122,30 @@ def test_full_matched_splits_local_laal_and_pending_reviews(artifacts):
         assert base["per_utterance"][0]["turns"][1]["ca_finish_ms"] == 1170
 
 
-def test_r1_empty_eos_comparison_is_descriptive_and_hash_pinned():
-    for split in SPLITS:
-        summary = evaluator.r1_wait_reference(split)
-        assert summary["descriptive_only"] is True
-        assert len(summary["ledger"]["sha256"]) == 64
-        assert 0 <= summary["nonfinal_immediate_empty_eos_rate"] <= 1
+def test_r1_empty_eos_comparison_is_descriptive_and_hash_pinned(tmp_path, monkeypatch):
+    original = evaluator.PILOT_R1
+    root = tmp_path / "r1" / "npu_run"
+    for split, size in SPLITS.items():
+        path = root / f"{split}_base"
+        path.mkdir(parents=True)
+        rows = []
+        for index in range(size):
+            uid = f"{split}-{index:02}"
+            rows.extend([
+                _turn(uid, 0, TEXT),
+                _turn(uid, 1, ""),
+            ])
+        _write_rows(path / "turn_audit.jsonl", rows)
+        evaluator.R1_BASE_LEDGER_SHA256[split] = _sha(path / "turn_audit.jsonl")
+    monkeypatch.setattr(evaluator, "PILOT_R1", tmp_path / "r1")
+    try:
+        for split in SPLITS:
+            summary = evaluator.r1_wait_reference(split)
+            assert summary["descriptive_only"] is True
+            assert len(summary["ledger"]["sha256"]) == 64
+            assert 0 <= summary["nonfinal_immediate_empty_eos_rate"] <= 1
+    finally:
+        monkeypatch.setattr(evaluator, "PILOT_R1", original)
 
 
 def test_evaluate_command_refuses_confirmation_input_before_parsing(artifacts, tmp_path, capsys):
