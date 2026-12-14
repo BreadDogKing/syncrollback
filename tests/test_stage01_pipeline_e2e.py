@@ -242,6 +242,25 @@ def test_budget_match_counts_old_frames_received_on_final_input(tmp_path: Path):
     assert compute_actual_mean_resubmitted_frames(audit_path) == 7.0
 
 
+@pytest.mark.parametrize('policy,expected', [('probe_only', 9), ('mfa_word_holdback', 15)])
+def test_independent_commit_and_final_receive(policy, expected, monkeypatch):
+    import stage01.run_stage1_streaming as streaming
+
+    def forbidden(**kwargs):
+        pytest.fail('Independent policy went through attention coordination')
+
+    monkeypatch.setattr(streaming, 'coordinate_text_commit_and_tail_retention', forbidden)
+    model = _FakeStreamingModel()
+    _, turns = stream_single_utterance(
+        model, np.zeros(15360 + 320, dtype=np.float32), utt_id='cut', tgt_lang='zh',
+        policy=policy, chunk_ms=960, enable_external_tail_truncation=False,
+        probe=_TailTruncationProbe() if policy == 'probe_only' else None, word_intervals=[[10560, 15520]])
+    assert [turn['planned_retain_frames'] for turn in turns] == [expected, 0]
+    assert [turn['actual_resubmitted_old_frames'] for turn in turns] == [0, expected]
+    assert model.committed_audio_frames == [48 - expected, expected + 1]
+    assert all(turn['accepted_ids'] == turn['raw_draft_ids'] for turn in turns)
+
+
 def test_repeated_input_matches_fixed_budget_and_commits_all_audio():
     wav = np.zeros(16000 * 2 + 6400, dtype=np.float32)
     fixed_model = _FakeStreamingModel()

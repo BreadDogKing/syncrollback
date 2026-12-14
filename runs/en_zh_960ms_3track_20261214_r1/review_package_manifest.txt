@@ -1,0 +1,3 @@
+External review package includes only code, tests, protocols, and aggregate result summaries.
+Excluded private manifests, talk IDs, raw audio, checkpoints, feature caches, job logs, input hashes, ASR transcripts, and scheduler paths.
+The causal paired replay was completed locally and failed the frozen gate because silence false-retain was 6/89 > 0.05. pilot_200 remains closed.

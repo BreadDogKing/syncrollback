@@ -47,6 +47,8 @@ def summarize_stage1_run(
     for utt_id in per_utt_audits:
         utterance_rows = per_utt_audits[utt_id]
         non_final_count = sum(1 for row in utterance_rows if not row.get("is_final_turn", False))
+        if not non_final_count:
+            continue
         utterance_means.append(
             sum(int(row.get("actual_resubmitted_old_frames", 0)) for row in utterance_rows)
             / max(1, non_final_count)
@@ -75,14 +77,14 @@ def summarize_stage1_run(
         "num_non_final_turns": len(non_final_rows),
         "total_actual_resubmitted_old_frames": total_actual,
         "final_turn_received_old_frames": final_turn_received,
-        "actual_mean_resubmitted_old_frames": total_actual / non_final_denominator,
+        "actual_mean_resubmitted_old_frames": total_actual / non_final_denominator if non_final_rows else None,
         "per_utt_mean_resubmitted_quantiles": {
             "min": float(quantile_values[0]),
             "p25": float(quantile_values[1]),
             "p50": float(quantile_values[2]),
             "p75": float(quantile_values[3]),
             "max": float(quantile_values[4]),
-        },
+        } if utterance_means else None,
         "planned_mean_retain_frames": sum(
             int(row.get("planned_retain_frames", 0)) for row in non_final_rows
         )

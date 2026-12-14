@@ -320,3 +320,33 @@ if __name__ == "__main__":
     test_budget_carryover_and_anti_starvation_guard()
     test_asymmetric_eos_keeps_synonym_positive_gradients_and_spares_post_error_eos()
     print("ALL v4.1 FINAL TEST SUITES PASSED!")
+
+
+def test_zero_history_subframe_tail_uses_fresh_frame():
+    from stage01.causal_replay import suffix
+    from stage01.causal_boundaries import CHUNK
+    import torch
+
+    end = CHUNK + 1
+    windows = {(end, 0): torch.zeros(35, 2), (end, 0, "fresh"): torch.ones(1, 2)}
+    raw, _, _, start = suffix(windows, CHUNK, end, 0)
+    assert start == CHUNK and raw.sum() == 2
+
+
+def test_masked_single_and_batch_match_35_frame_decisions():
+    torch.manual_seed(29)
+    probe = WordCompletenessProbe(encoder_dim=8, hidden_dim=16).eval()
+    x = torch.randn(2, 83, 8)
+    mask = torch.ones(2, 83)
+    mask[0, 48:] = 0
+    single = probe.predict_probs(x[:1, :48])
+    mixed = probe.predict_probs(x, valid_mask=mask)
+    left = extract_tail_boundary_candidates(
+        *(part[0] for part in single), max_subword_holdback_frames=35
+    )
+    right = extract_tail_boundary_candidates(
+        *(part[0, :48] for part in mixed), max_subword_holdback_frames=35
+    )
+    assert left.unfinished_tail_frames == right.unfinished_tail_frames
+    assert left.cut_in_unfinished_word == right.cut_in_unfinished_word
+    assert [c.frame_idx for c in left.candidates] == [c.frame_idx for c in right.candidates]
