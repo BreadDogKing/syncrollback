@@ -196,6 +196,8 @@ def _qwen3_attention_raw_kv_fastdoa_forward(
     # --- SyncRollback Fast-DOA Native SDPA Hook (zero eager fallback) ---
     observer = get_active_fast_doa_observer()
     if observer is not None:
+        if getattr(observer, "capture_causal_mask", False):
+            observer.record_mask(int(self.layer_idx), attention_mask)
         observer.record_rotated_qk(
             layer_idx=int(self.layer_idx),
             query_states=query_states,

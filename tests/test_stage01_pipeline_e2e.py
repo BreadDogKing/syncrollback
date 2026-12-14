@@ -641,3 +641,30 @@ def test_evaluator_rejects_xcomet_score_count_mismatch(tmp_path: Path, monkeypat
             comet_model="mock/XCOMET",
             require_xcomet=True,
         )
+
+
+def test_readonly_alignment_rows_with_real_qwen3_cache():
+    from stage01.alignatt_diagnostic import AlignmentRows
+
+    model = _build_tiny_backbone()
+    state = model.init_streaming_state("zh")
+    columns = []
+    for turn in range(2):
+        _, emb = model.encode_speech_with_raw_states(
+            context_wav=np.zeros((turn + 1) * 3200, dtype=np.float32), cur_samples=3200,
+        )
+        before = state.past_key_values.get_seq_length()
+        plain = model.draft_turn(state, emb, max_new_tokens=3, is_final_turn=bool(turn))
+        observer = AlignmentRows(model.llm.config)
+        observer.check = True
+        trial = model.draft_turn(state, emb, observer=observer, max_new_tokens=3, is_final_turn=bool(turn))
+        assert trial.draft_token_ids == plain.draft_token_ids and trial.stop_reason == plain.stop_reason
+        assert state.past_key_values.get_seq_length() == before
+        columns.extend(range(*observer.audio))
+        probs, info = observer.finish(len(trial.draft_token_ids), columns)
+        assert probs.shape == (8, len(trial.draft_token_ids) + 1, len(columns))
+        assert info["ref_error"] < 1e-6 and info["sum_error"] < 1e-6
+        model.commit_turn(state, emb, trial.draft_token_ids, keep_audio_frames=emb.shape[1],
+                          is_final_turn=bool(turn))
+        assert state.turn_spans[-1].audio_span == observer.audio
+        assert state.turn_spans[-1].text_span[0] == info["positions"][0] + 1
