@@ -132,14 +132,15 @@ def stream_single_utterance(
     chunk_samples = max(spf, int(round(sr * (chunk_ms / 1000.0))))
     total_samples = len(wav)
     if fixed_quotas is not None:
-        if (policy not in {"fixed_holdback", "repeated_input"}
+        if (policy not in {"fixed_holdback", "repeated_input", "pre_decode_fixed"}
                 or len(fixed_quotas) != max(0, (total_samples - 1) // chunk_samples)
                 or any(not 0 <= n <= max_retain_frames for n in fixed_quotas)):
             raise ValueError("Invalid predetermined fixed quotas")
-    online = policy in {"probe_only", "repeated_input_c2"}
+    pre_decode = policy in {"pre_decode_c2", "pre_decode_fixed", "pre_decode_mfa"}
+    online = policy in {"probe_only", "repeated_input_c2", "pre_decode_c2"}
     if not 0 <= probe_trigger <= 1 or (not online and probe_trigger != 0.5):
         raise ValueError("Invalid probe trigger or policy")
-    independent = online or policy == "mfa_word_holdback"
+    independent = online or policy in {"mfa_word_holdback", "pre_decode_fixed", "pre_decode_mfa"}
     if independent:
         if enable_external_tail_truncation or observer is not None:
             raise ValueError('Independent policies forbid truncation and observer')
@@ -147,7 +148,7 @@ def stream_single_utterance(
             raise ValueError('Online acoustic policies require a probe')
         if (chunk_samples, spf, max_retain_frames) != (CHUNK, FRAME, CAP):
             raise ValueError('Exploratory policies require 960 ms, 20 ms frames and cap 35')
-        if policy == 'mfa_word_holdback' and not word_intervals and not mfa_error:
+        if policy in {'mfa_word_holdback', 'pre_decode_mfa'} and not word_intervals and not mfa_error:
             raise ValueError('Missing MFA input without an exclusion reason')
 
     if policy == "selective_retain" and (probe is None or observer is None):
@@ -161,7 +162,7 @@ def stream_single_utterance(
     state = model.init_streaming_state(tgt_lang)
     fixed_ctrl = (
         FixedBudgetHoldbackController(mean_retain_frames=fixed_mean_frames)
-        if policy in {"fixed_holdback", "repeated_input"}
+        if policy in {"fixed_holdback", "repeated_input", "pre_decode_fixed"}
         else None
     )
 
@@ -176,6 +177,7 @@ def stream_single_utterance(
     emission_ca_ms: List[float] = []
     turn_audits: List[Dict[str, Any]] = []
     char_cursor = 0
+    previous_draft_interval: Optional[Tuple[int, int]] = None
 
     while cursor < total_samples or (turn_idx == 0 and total_samples == 0):
         next_cursor = min(total_samples, cursor + chunk_samples)
@@ -224,13 +226,34 @@ def stream_single_utterance(
                 unfinished_cut_threshold=probe_trigger,
             )
 
+        preplanned_retain_frames = 0
+        draft_embeds = adapted_embeds
+        if pre_decode and not is_final_turn:
+            if policy == "pre_decode_c2":
+                selection = dict(acoustic_plan(boundary_info, S), trigger=probe_trigger)
+            elif policy == "pre_decode_mfa":
+                reference = reference_cut(word_intervals, next_cursor)
+                required = reference['required'] or 0
+                selection = dict(raw_frames=required, planned=min(required, CAP, S),
+                                 fallback=not word_intervals, reason=mfa_error,
+                                 insufficient=required > min(CAP, S))
+            else:
+                if fixed_quotas is None:
+                    raise ValueError("pre_decode_fixed requires a frozen per-cut schedule")
+                preplanned = min(S, fixed_quotas[turn_idx])
+                selection = dict(raw_frames=preplanned, planned=preplanned, reason="fixed_schedule")
+            preplanned_retain_frames = int(selection["planned"])
+            draft_embeds = adapted_embeds[:, :S - preplanned_retain_frames, :]
+
         draft_out = model.draft_turn(
             state=state,
-            adapted_speech_embeds=adapted_embeds,
+            adapted_speech_embeds=draft_embeds,
             observer=observer if policy == "selective_retain" or enable_external_tail_truncation else None,
             max_new_tokens=max_new_tokens,
             is_final_turn=is_final_turn,
         )
+        if int(draft_out.num_audio_frames_in_turn) != int(draft_embeds.shape[1]):
+            raise ValueError("Draft receipt differs from the acoustic prefix passed to draft_turn")
 
         # Policy decision: how many draft tokens to commit & how many tail frames to retain
         boundary_decision = None
@@ -273,13 +296,15 @@ def stream_single_utterance(
             consumed_frontier = S
         elif independent:
             if online:
-                selection = dict(acoustic_plan(boundary_info, S), trigger=probe_trigger)
+                if not pre_decode:
+                    selection = dict(acoustic_plan(boundary_info, S), trigger=probe_trigger)
             else:
-                reference = reference_cut(word_intervals, next_cursor)
-                required = reference['required'] or 0
-                selection = dict(raw_frames=required, planned=min(required, CAP, S),
-                                 fallback=not word_intervals, reason=mfa_error,
-                                 insufficient=required > min(CAP, S))
+                if not pre_decode:
+                    reference = reference_cut(word_intervals, next_cursor)
+                    required = reference['required'] or 0
+                    selection = dict(raw_frames=required, planned=min(required, CAP, S),
+                                     fallback=not word_intervals, reason=mfa_error,
+                                     insufficient=required > min(CAP, S))
             planned_retain_frames = selection['planned']
             accepted_ids = draft_out.draft_token_ids
             external_rule_truncated = clause_pause_flushed = False
@@ -376,6 +401,12 @@ def stream_single_utterance(
         char_end = char_cursor
 
         last_active_f = boundary_info.last_active_speech_frame if boundary_info is not None else S
+        draft_start_sample = int(received.get("raw_slice_start_sample", cursor - carried_samples))
+        draft_end_sample = draft_start_sample + int(draft_embeds.shape[1]) * spf
+        repeated_samples = (max(0, min(previous_draft_interval[1], draft_end_sample)
+                               - max(draft_start_sample, previous_draft_interval[0]))
+                           if previous_draft_interval is not None else 0)
+        repeated_frames = repeated_samples // spf
         cut_in_unfinished = bool(boundary_info.cut_in_unfinished_word) if boundary_info is not None else False
         # v4.1 Long-Pause Unconsumed Word Audit flag:
         # Did a >=600ms trailing pause flush while >=4 frames (80ms) of active speech remained unconsumed?
@@ -393,6 +424,10 @@ def stream_single_utterance(
                 "chunk_start_ms": 1000.0 * (cursor / float(sr)),
                 "chunk_end_ms": chunk_end_ms,
                 "num_audio_frames_in_turn": S,
+                "llm_draft_frames": int(draft_embeds.shape[1]),
+                "llm_draft_start_sample": draft_start_sample,
+                "llm_draft_end_sample": draft_end_sample,
+                "llm_repeated_frames": repeated_frames,
                 "actual_resubmitted_old_frames": actual_resubmitted_old_frames,
                 "planned_retain_frames": int(planned_retain_frames),
                 "committed_audio_frames": int(keep_audio_frames),
@@ -423,6 +458,7 @@ def stream_single_utterance(
         )
 
         carried_samples = min(cur_samples, int(planned_retain_frames) * spf)
+        previous_draft_interval = (draft_start_sample, draft_end_sample)
         cursor = next_cursor
         turn_idx += 1
         if is_final_turn:

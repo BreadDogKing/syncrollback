@@ -38,8 +38,10 @@ def audit_translation(record: dict, turns: list[dict], arm: str, quotas=None) ->
     ledger = physical_word_observations(record, turns)
     policy = {"c2":"probe_only", "mfa":"mfa_word_holdback", "zero":"no_retain",
               "fixed":"fixed_holdback", "fixed_mfa":"fixed_holdback",
-              "repeat":"repeated_input_c2", "tight":"probe_only", "fixed_tight":"fixed_holdback"}[arm]
-    if policy == "fixed_holdback" and (quotas is None or len(quotas) != len(ledger["cuts"])):
+              "repeat":"repeated_input_c2", "tight":"probe_only", "fixed_tight":"fixed_holdback",
+              "pre_decode_c2":"pre_decode_c2", "pre_decode_fixed":"pre_decode_fixed",
+              "pre_decode_mfa":"pre_decode_mfa"}[arm]
+    if policy in {"fixed_holdback", "pre_decode_fixed"} and (quotas is None or len(quotas) != len(ledger["cuts"])):
         raise ValueError("Unscheduled fixed arm")
     for i, turn in enumerate(turns):
         s = turn["num_audio_frames_in_turn"]
@@ -57,13 +59,13 @@ def audit_translation(record: dict, turns: list[dict], arm: str, quotas=None) ->
             raise ValueError("Invalid free-decoding trajectory")
         if turn["is_final_turn"]:
             continue
-        if arm in {"c2", "repeat", "tight"}:
+        if arm in {"c2", "repeat", "tight", "pre_decode_c2"}:
             # Frozen C2 ledgers predate the explicit trigger field.
             trigger = turn["selection"].get("trigger", 0.5 if arm == "c2" else None)
             if trigger != (0.99 if arm == "tight" else 0.5):
                 raise ValueError("Unexpected probe threshold")
             expected = turn["selection"]["planned"]
-        elif arm == "mfa":
+        elif arm in {"mfa", "pre_decode_mfa"}:
             expected = min(CAP, ledger["cuts"][i]["required"])
         else:
             expected = 0 if arm == "zero" else quotas[i]
