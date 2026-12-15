@@ -272,6 +272,7 @@ def test_pre_decode_policies_draft_and_commit_the_same_prefix(policy, kwargs, ex
         model, np.zeros(15360 + 320, dtype=np.float32), utt_id=policy, tgt_lang="zh",
         policy=policy, chunk_ms=960, enable_external_tail_truncation=False, **kwargs)
     assert [t["planned_retain_frames"] for t in turns] == [expected_retain, 0]
+    assert [t["encoder_valid_frames"] for t in turns] == [48, expected_retain + 1]
     assert [t["llm_draft_frames"] for t in turns] == [48 - expected_retain, expected_retain + 1]
     assert model.committed_audio_frames == [48 - expected_retain, expected_retain + 1]
     assert [t["committed_audio_frames"] for t in turns] == [t["llm_draft_frames"] for t in turns]
@@ -705,3 +706,104 @@ def test_readonly_alignment_rows_with_real_qwen3_cache():
                           is_final_turn=bool(turn))
         assert state.turn_spans[-1].audio_span == observer.audio
         assert state.turn_spans[-1].text_span[0] == info["positions"][0] + 1
+
+
+class _SemanticStreamingModel(_FakeStreamingModel):
+    def draft_turn(self, state, adapted_speech_embeds, *, source_frame_start=None, **kwargs):
+        n = int(adapted_speech_embeds.shape[1])
+        rows = torch.zeros((2,n),dtype=torch.float32)
+        if n:
+            rows[0,min(4,n-1)] = 1.0
+            rows[1,max(0,n-4):] = 1.0
+        maps = [dict(column_start=0,column_end=n,
+                     source_start_frame=source_frame_start,
+                     source_end_frame=None if source_frame_start is None else source_frame_start+n,
+                     turn_index=0,version=0)] if n else []
+        return SimpleNamespace(
+            draft_token_ids=[7,8],draft_token_probs=[.95,.95],
+            draft_text="译文",stop_reason=SimpleNamespace(value="max_tokens"),
+            draft_to_audio_attn=rows,num_audio_frames_in_turn=n,
+            first_step_stop_prob=.125,sampling_temperature=0.0,
+            draft_to_audio_readback=rows,per_head_readback=torch.stack([rows,rows]),
+            audio_column_map=maps,observer_abstain=False,
+        )
+
+
+@pytest.mark.parametrize("policy,truncate", [
+    ("semantic_only",False),("sync_holdback_no_trunc",False),("sync_rollback_full",True),
+])
+def test_semantic_policies_keep_s_d_k_and_audit_prefix(policy,truncate):
+    from stage01.run_stage1_streaming import stream_single_utterance
+
+    _, turns = stream_single_utterance(
+        _SemanticStreamingModel(),np.zeros(15360+320,dtype=np.float32),
+        utt_id=policy,tgt_lang="zh",policy=policy,chunk_ms=960,
+        probe=_TailTruncationProbe(),observer=object(),
+        enable_external_tail_truncation=truncate,
+    )
+    first=turns[0]
+    assert first["encoder_valid_frames"] == 48
+    assert first["llm_draft_frames"] == first["encoder_valid_frames"]
+    assert first["committed_audio_frames"] == first["encoder_valid_frames"]-first["planned_retain_frames"]
+    assert first["keep_audio_frames"] == first["committed_audio_frames"]
+    assert first["first_step_stop_prob"] == .125 and first["sampling_temperature"] == 0
+    state=first["coverage_state"]
+    assert state["semantic_status"] == "UNKNOWN"
+    assert state["coverage_update"]["committed_token_count"] == len(first["accepted_prefix"])
+    assert first["truncated_suffix"] == first["raw_draft_ids"][len(first["accepted_prefix"]):]
+    if policy == "semantic_only":
+        assert state["a_frames"] == 0
+    if policy == "sync_rollback_full":
+        assert first["external_rule_truncated"]
+    if policy == "sync_holdback_no_trunc":
+        assert not first["external_rule_truncated"]
+    assert turns[-1]["is_final_turn"] and turns[-1]["planned_retain_frames"] == 0
+
+
+def test_semantic_full_policy_falls_back_when_readback_abstains():
+    from stage01.run_stage1_streaming import stream_single_utterance
+
+    class AbstainingModel(_SemanticStreamingModel):
+        def draft_turn(self,*args,**kwargs):
+            row=super().draft_turn(*args,**kwargs)
+            row.draft_to_audio_attn=None
+            row.draft_to_audio_readback=None
+            row.per_head_readback=None
+            row.audio_column_map=[]
+            row.observer_abstain=True
+            return row
+
+    _, turns = stream_single_utterance(
+        AbstainingModel(),np.zeros(15360+320,dtype=np.float32),
+        utt_id="abstain",tgt_lang="zh",policy="sync_rollback_full",chunk_ms=960,
+        probe=_TailTruncationProbe(),observer=object(),enable_external_tail_truncation=True,
+    )
+    first=turns[0]
+    assert first["coverage_state"]["coverage_update"]["observer_abstain"]
+    assert first["accepted_prefix"] == first["raw_draft"]
+    assert not first["truncated_suffix"]
+
+
+def test_draft_turn_exposes_prefill_stop_prob_without_an_extra_forward():
+    from proposed_modules.fast_doa_observer import FastDOAObserver
+
+    model=_build_tiny_backbone()
+    state=model.init_streaming_state("zh")
+    calls=[]
+    original=model.llm.forward
+    def counted(*args,**kwargs):
+        output=original(*args,**kwargs)
+        calls.append(output)
+        return output
+    model.llm.forward=counted
+    observer=FastDOAObserver([(0,0)])
+    result=model.draft_turn(state,torch.zeros((1,4,64)),observer=observer,
+                            max_new_tokens=2,source_frame_start=100)
+    expected=torch.softmax(calls[0].logits[:,-1,:].float(),dim=-1)[
+        0,list(model._stop_token_ids)].sum()
+    assert result.first_step_stop_prob == pytest.approx(float(expected))
+    assert len(calls) == len(result.draft_token_ids)+1
+    assert result.sampling_temperature == 0
+    assert result.draft_to_audio_readback.shape[0] == len(result.draft_token_ids)
+    assert result.audio_column_map[0]["source_start_frame"] == 100
+    assert result.audio_column_map[0]["source_end_frame"] == 104

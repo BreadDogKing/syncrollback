@@ -87,3 +87,28 @@
 ## 发布范围
 
 这里保留聚合报告、实验协议、配置和支撑代码。内网路径、主机名及调度配置用占位符替换，报告省略部分内部标识；涉及这些占位符的补充脚本须改用本地设置。未发布模型权重、训练与评测数据、逐样本运行输出、完整日志、盲评底稿或第三方基线源码（未核实再分发许可）；内置 OmniSTEval 保留其原许可。
+
+
+## 2026-12-16 第一批执行
+
+[生成前留尾复核](runs/en_zh_960ms_predecode_retain_20261216_r1/REPORT.md)和[分母、配对区间与句末互斥账本](runs/en_zh_960ms_predecode_retain_20261216_r1/PREDECODE_TABLES_r2.md)复用了既有 180 条 910B 轨迹及评分。本次修正了句末互斥统计，将首错和重复作为独立事件。两份 798 项双语表单仍待独立审读，听审也未完成，报告只把 AI 初评称为初评。
+
+[旧 20 场机制诊断](runs/en_zh_960ms_syncrollback_dev_20261216_r1/STAGE1_ARCHIVE_DIAGNOSTICS.md)覆盖五组对齐头、46 句重叠窗口、固定历史下的四级覆盖规则和 30 个空轮。旧存档缺少块内 Ch1，本轮按冻结 Whisper 与 C2 在 CPU 上补算，并报告它与原切点记录的数值差异。逐句映射、音频、注意力矩阵和盲审键留在受控区。[公开汇总校验脚本](runs/en_zh_960ms_syncrollback_dev_20261216_r1/verify_archive_summary.py)只读取随包的汇总和排名表。
+
+## 2026-12-16 第二批实现
+
+[在线语义覆盖实现状态](runs/en_zh_960ms_syncrollback_dev_20261216_r1/STAGE2_IMPLEMENTATION.md)描述三种策略入口、严格 Readback 行核验、首步停止概率、KV 源帧映射及 CoverageState 账本。未运行新 910B 任务。
+
+[候选集隔离汇总](runs/en_zh_960ms_syncrollback_dev_20261216_r1/split_audit_candidate_public.json)覆盖短窗和第二版微调集、C2 训练/标定/锁定开发集、旧 35、128 talk、旧声学 60、混合选头 1,541、旧 AlignAtt 20、pilot_200 及 confirm50 保护并集，talk 交集全为零。40 条、40 个 talk 的盲态标注候选及两份标注表已经在受控区准备。实际人工回填为 0/80。它尚未成为冻结 D_dev。
+
+## 验证与下一步
+
+独立评审快照上的 CPU 测试命令为：
+
+~~~bash
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 TORCH_DEVICE_BACKEND_AUTOLOAD=0 python3 -B -m pytest -p no:cacheprovider -q tests/
+~~~
+
+阶段二实现和 CPU 接口测试已通过。独立评审快照完整测试为 267 passed，1 个已知 torchvision 扩展警告。第一阶段人工双语复核和听审、D_dev 双人标签、难度分组和 frozen_protocol SHA 尚未完成。未提交 910B 阶段三作业。pilot_200 继续暂停，confirm50 继续封存。
+
+评审应重点核对 Readback 行映射和弃权路径、连续尾部覆盖更新、候选 split 排除清单、人工标签与协议冻结条件。真实设备上的新 observer/Raw-KV 路径和六臂质量延迟结果仍未验证。

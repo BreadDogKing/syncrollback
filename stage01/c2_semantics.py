@@ -26,6 +26,28 @@ def parse_judgment(code: str, commits: list[str], observe: int) -> dict:
                 final=correct is not None and not conflict)
 
 
+def outcome_counts(judgments: list[dict]) -> dict[str, int]:
+    """Count exclusive sentence-final outcomes separately from nonexclusive events.
+
+    Preserve the archived annotation schema. Loss of a standalone mention
+    without a competing wrong expression counts as a final omission.
+    """
+    known = [j for j in judgments if j["known"]]
+    counts = Counter()
+    for j in known:
+        if j["final"]:
+            counts["final_correct"] += 1
+        elif j["wrong"] is not None or j["conflict"]:
+            counts["final_wrong"] += 1
+        else:
+            counts["final_missed"] += 1
+        counts["first_wrong"] += int(j["wrong"] is not None)
+        counts["double"] += int(j["double"] is not None)
+    keys = ("final_correct", "final_wrong", "final_missed", "first_wrong", "double")
+    return dict(n_scorable=len(known), unknown=len(judgments) - len(known),
+                **{key: counts[key] for key in keys})
+
+
 def paired(items: list[dict], *, arm="c2", control="fixed", outcome="timely",
            bootstrap=False, seed=20261215) -> dict:
     """Resample whole talks and compute the difference of paired word proportions."""

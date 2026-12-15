@@ -511,3 +511,40 @@ def test_alignatt_frontier_boundaries():
     a[:, 0, 0] = 1
     plans = replay_frontiers(a, [0], .5, 0., [1.] * 48, [], 0)
     assert all(r["joint"] == 35 for r in plans.values())
+
+def test_archived_open_tail_and_reencoded_overlap():
+    import numpy as np
+    from stage01.archive_coverage import Unit, association, budget, online_segments
+
+    assert online_segments([1.]*4, {1, 2}, [.9, .9, .1, .9]) == [(0, 2, False), (2, 4, True)]
+    unit = Unit(np.array([0., .1, .9, 0.]), 1., 2)
+    assert association((2, 4, True), [([unit], [])], soft=True) == ("OPEN_TAIL", .85)
+    batch = [([unit], []), ([], [(0, 2)])]
+    assert association((2, 4, False), batch, soft=True, gamma=.5) == ("COVERED", .85)
+    batch[-1] = ([], [(1, 3)])
+    state, conf = association((2, 4, False), batch, soft=True, gamma=.5)
+    assert state == "UNKNOWN" and abs(conf-.425) < 1e-12
+    assert budget(17, 9) == (17, 0, 17)
+    assert budget(17, 41) == (17, 18, 35)
+
+
+def test_archived_suffix_barrier_and_empty_turn_components():
+    from stage01.archive_coverage import empty_extension, suffix
+
+    spans = [(0, 10, "UNCOVERED"), (10, 14, "COVERED"), (14, 24, "UNKNOWN")]
+    assert suffix(spans, 24) == (14, [(0, 10)])
+    assert empty_extension(spans, [1.]*24, {0, 15}, False) == (9, "connected")
+    assert empty_extension(spans, [1.]*24, {0}, False)[0] == 0
+    assert empty_extension(spans, [1.]*19+[0.]+[1.]*4, {15, 20}, False)[0] == 0
+    assert empty_extension(spans, [1.]*24+[0.]*35, {15}, False) == (0, "flush")
+
+
+def test_archived_unit_grouping_and_long_segment_guard():
+    import numpy as np
+    from stage01.archive_coverage import units, association
+
+    x = np.zeros((2, 4, 12))
+    x[:, :, 2] = .7
+    batch = units(x, ["", "un", "undo", "undo词", "undo词。"], .4, 1.)
+    assert len(batch) == 1
+    assert association((0, 12, False), [(batch, [])], soft=True) == ("UNKNOWN", .85)

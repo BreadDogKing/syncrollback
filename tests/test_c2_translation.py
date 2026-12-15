@@ -49,3 +49,12 @@ def test_later_compound_can_remove_an_independent_mention():
 
     rated = parse_judgment("1l", ["名词", "", "后缀"], 1)
     assert rated["timely"] and rated["lost"] and not rated["final"] and not rated["conflict"]
+
+
+def test_corrected_error_and_repetition_are_independent_events():
+    from stage01.c2_semantics import outcome_counts, parse_judgment
+
+    rows = [parse_judgment(c, ["错", "正", "再"], 1)
+            for c in ("2w1d3", "mw1", "m", "u", "2w1c", "2l")]
+    assert outcome_counts(rows) == dict(n_scorable=5, unknown=1, final_correct=1,
+                                        final_missed=2, final_wrong=2, first_wrong=3, double=1)

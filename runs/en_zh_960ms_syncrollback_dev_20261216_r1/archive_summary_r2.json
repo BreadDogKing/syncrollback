@@ -1,0 +1,1282 @@
+{
+  "overlap": {
+    "stage": "1",
+    "mixed": 1541,
+    "mixed_talks": 465,
+    "clean": 1495,
+    "overlap": 46,
+    "decode": 30,
+    "asr_only": 16,
+    "overlap_talks": 34,
+    "independent_dev": "not prepared",
+    "stage2_clearance": false
+  },
+  "heads": {
+    "K1": {
+      "rows": {
+        "anchor": {
+          "n": 243,
+          "abstain": 31,
+          "auc": null
+        },
+        "function": {
+          "n": 50,
+          "abstain": 14,
+          "auc": 0.5870781893004116
+        },
+        "punct": {
+          "n": 77,
+          "abstain": 36,
+          "auc": 0.7554914221580888
+        },
+        "negative": {
+          "n": 127,
+          "abstain": 50,
+          "auc": 0.6891869997731765
+        }
+      },
+      "direction": 51,
+      "both": 22,
+      "mae": 56.5625,
+      "silence": 35.625,
+      "stationary": null,
+      "current": {
+        "n": 139,
+        "hit": 111,
+        "kept": 117,
+        "raw": 129,
+        "talks": 19,
+        "rate": [
+          0.7985611510791367,
+          0.7349984939759036,
+          0.8623294970161978
+        ],
+        "vs_legacy": [
+          -0.12949640287769784,
+          -0.1896551724137931,
+          -0.06765811587793018
+        ]
+      },
+      "history": {
+        "n": 40,
+        "hit": 24,
+        "kept": 33,
+        "raw": 28,
+        "talks": 16,
+        "rate": [
+          0.6,
+          0.4594594594594595,
+          0.72344414893617
+        ],
+        "vs_legacy": [
+          -0.3,
+          -0.4594594594594595,
+          -0.15906100478468915
+        ]
+      },
+      "calibration": [
+        [
+          148,
+          165
+        ],
+        [
+          168,
+          187
+        ],
+        [
+          143,
+          159
+        ],
+        [
+          166,
+          184
+        ],
+        [
+          148,
+          165
+        ]
+      ]
+    },
+    "K3": {
+      "rows": {
+        "anchor": {
+          "n": 243,
+          "abstain": 26,
+          "auc": null
+        },
+        "function": {
+          "n": 50,
+          "abstain": 6,
+          "auc": 0.6524279835390947
+        },
+        "punct": {
+          "n": 77,
+          "abstain": 24,
+          "auc": 0.839719950831062
+        },
+        "negative": {
+          "n": 127,
+          "abstain": 30,
+          "auc": 0.7659829558342244
+        }
+      },
+      "direction": 55,
+      "both": 26,
+      "mae": 50.9375,
+      "silence": 17.5,
+      "stationary": null,
+      "current": {
+        "n": 139,
+        "hit": 123,
+        "kept": 129,
+        "raw": 133,
+        "talks": 19,
+        "rate": [
+          0.8848920863309353,
+          0.8412698412698413,
+          0.9357798165137615
+        ],
+        "vs_legacy": [
+          -0.04316546762589928,
+          -0.09836065573770492,
+          0.01771118262268698
+        ]
+      },
+      "history": {
+        "n": 40,
+        "hit": 28,
+        "kept": 35,
+        "raw": 32,
+        "talks": 16,
+        "rate": [
+          0.7,
+          0.5263157894736842,
+          0.8333333333333334
+        ],
+        "vs_legacy": [
+          -0.2,
+          -0.35003378378378375,
+          -0.07692307692307693
+        ]
+      },
+      "calibration": [
+        [
+          153,
+          170
+        ],
+        [
+          175,
+          194
+        ],
+        [
+          150,
+          167
+        ],
+        [
+          173,
+          192
+        ],
+        [
+          156,
+          173
+        ]
+      ]
+    },
+    "Mixed-K7": {
+      "rows": {
+        "anchor": {
+          "n": 243,
+          "abstain": 25,
+          "auc": null
+        },
+        "function": {
+          "n": 50,
+          "abstain": 9,
+          "auc": 0.5578600823045268
+        },
+        "punct": {
+          "n": 77,
+          "abstain": 23,
+          "auc": 0.7421302976858533
+        },
+        "negative": {
+          "n": 127,
+          "abstain": 32,
+          "auc": 0.6695829687955672
+        }
+      },
+      "direction": 50,
+      "both": 22,
+      "mae": 64.6875,
+      "silence": 36.875,
+      "stationary": null,
+      "current": {
+        "n": 139,
+        "hit": 123,
+        "kept": 129,
+        "raw": 132,
+        "talks": 19,
+        "rate": [
+          0.8848920863309353,
+          0.8173076923076923,
+          0.937509704968944
+        ],
+        "vs_legacy": [
+          -0.04316546762589928,
+          -0.12214519395544476,
+          0.02040816326530612
+        ]
+      },
+      "history": {
+        "n": 40,
+        "hit": 27,
+        "kept": 33,
+        "raw": 34,
+        "talks": 16,
+        "rate": [
+          0.675,
+          0.5238095238095238,
+          0.813953488372093
+        ],
+        "vs_legacy": [
+          -0.225,
+          -0.38235294117647056,
+          -0.0975609756097561
+        ]
+      },
+      "calibration": [
+        [
+          153,
+          170
+        ],
+        [
+          175,
+          194
+        ],
+        [
+          148,
+          164
+        ],
+        [
+          170,
+          189
+        ],
+        [
+          158,
+          175
+        ]
+      ]
+    },
+    "Legacy-K8": {
+      "rows": {
+        "anchor": {
+          "n": 243,
+          "abstain": 28,
+          "auc": null
+        },
+        "function": {
+          "n": 50,
+          "abstain": 21,
+          "auc": 0.7088888888888889
+        },
+        "punct": {
+          "n": 77,
+          "abstain": 63,
+          "auc": 0.9468227246005024
+        },
+        "negative": {
+          "n": 127,
+          "abstain": 84,
+          "auc": 0.8531479861313632
+        }
+      },
+      "direction": 57,
+      "both": 28,
+      "mae": 32.5,
+      "silence": 2.5,
+      "stationary": null,
+      "current": {
+        "n": 139,
+        "hit": 129,
+        "kept": 129,
+        "raw": 139,
+        "talks": 19,
+        "rate": [
+          0.9280575539568345,
+          0.8961012987012986,
+          0.9569103081438003
+        ],
+        "vs_legacy": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "history": {
+        "n": 40,
+        "hit": 36,
+        "kept": 37,
+        "raw": 37,
+        "talks": 16,
+        "rate": [
+          0.9,
+          0.813953488372093,
+          0.9743589743589743
+        ],
+        "vs_legacy": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "calibration": [
+        [
+          161,
+          179
+        ],
+        [
+          184,
+          205
+        ],
+        [
+          158,
+          176
+        ],
+        [
+          183,
+          203
+        ],
+        [
+          166,
+          185
+        ]
+      ]
+    },
+    "Dedup-K8": {
+      "rows": {
+        "anchor": {
+          "n": 243,
+          "abstain": 28,
+          "auc": null
+        },
+        "function": {
+          "n": 50,
+          "abstain": 17,
+          "auc": 0.677201646090535
+        },
+        "punct": {
+          "n": 77,
+          "abstain": 65,
+          "auc": 0.9417989417989417
+        },
+        "negative": {
+          "n": 127,
+          "abstain": 82,
+          "auc": 0.8376267781342147
+        }
+      },
+      "direction": 57,
+      "both": 27,
+      "mae": 35.3125,
+      "silence": 21.25,
+      "stationary": null,
+      "current": {
+        "n": 139,
+        "hit": 130,
+        "kept": 131,
+        "raw": 137,
+        "talks": 19,
+        "rate": [
+          0.935251798561151,
+          0.8876348686658233,
+          0.9731558604985618
+        ],
+        "vs_legacy": [
+          0.007194244604316547,
+          -0.02459016393442623,
+          0.03676470588235294
+        ]
+      },
+      "history": {
+        "n": 40,
+        "hit": 34,
+        "kept": 35,
+        "raw": 37,
+        "talks": 16,
+        "rate": [
+          0.85,
+          0.75,
+          0.9459459459459459
+        ],
+        "vs_legacy": [
+          -0.05,
+          -0.15157342657342657,
+          0.047619047619047616
+        ]
+      },
+      "calibration": [
+        [
+          161,
+          179
+        ],
+        [
+          184,
+          205
+        ],
+        [
+          154,
+          171
+        ],
+        [
+          182,
+          202
+        ],
+        [
+          166,
+          184
+        ]
+      ]
+    }
+  },
+  "current": [
+    [
+      6,
+      5,
+      4,
+      4,
+      6,
+      6
+    ],
+    [
+      4,
+      2,
+      4,
+      4,
+      4,
+      4
+    ],
+    [
+      5,
+      4,
+      5,
+      5,
+      5,
+      5
+    ],
+    [
+      6,
+      6,
+      6,
+      4,
+      6,
+      6
+    ],
+    [
+      10,
+      6,
+      8,
+      10,
+      9,
+      9
+    ],
+    [
+      15,
+      12,
+      14,
+      13,
+      14,
+      15
+    ],
+    [
+      5,
+      3,
+      4,
+      2,
+      5,
+      5
+    ],
+    [
+      5,
+      5,
+      5,
+      4,
+      4,
+      4
+    ],
+    [
+      12,
+      10,
+      11,
+      12,
+      11,
+      11
+    ],
+    [
+      6,
+      6,
+      6,
+      6,
+      6,
+      6
+    ],
+    [
+      11,
+      10,
+      9,
+      10,
+      11,
+      11
+    ],
+    [
+      5,
+      4,
+      5,
+      5,
+      5,
+      5
+    ],
+    [
+      1,
+      0,
+      1,
+      0,
+      0,
+      0
+    ],
+    [
+      15,
+      13,
+      12,
+      14,
+      14,
+      15
+    ],
+    [
+      4,
+      3,
+      3,
+      3,
+      4,
+      3
+    ],
+    [
+      15,
+      10,
+      12,
+      14,
+      13,
+      12
+    ],
+    [
+      8,
+      8,
+      8,
+      8,
+      7,
+      7
+    ],
+    [
+      4,
+      2,
+      4,
+      3,
+      3,
+      4
+    ],
+    [
+      2,
+      2,
+      2,
+      2,
+      2,
+      2
+    ]
+  ],
+  "history": [
+    [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    [
+      2,
+      1,
+      2,
+      2,
+      2,
+      2
+    ],
+    [
+      1,
+      0,
+      1,
+      0,
+      1,
+      0
+    ],
+    [
+      3,
+      2,
+      2,
+      2,
+      2,
+      2
+    ],
+    [
+      2,
+      1,
+      0,
+      1,
+      2,
+      2
+    ],
+    [
+      3,
+      2,
+      2,
+      1,
+      2,
+      3
+    ],
+    [
+      2,
+      2,
+      2,
+      2,
+      2,
+      2
+    ],
+    [
+      2,
+      0,
+      1,
+      0,
+      2,
+      1
+    ],
+    [
+      3,
+      1,
+      0,
+      2,
+      2,
+      2
+    ],
+    [
+      2,
+      1,
+      2,
+      1,
+      2,
+      2
+    ],
+    [
+      2,
+      2,
+      2,
+      2,
+      2,
+      2
+    ],
+    [
+      4,
+      2,
+      3,
+      2,
+      4,
+      3
+    ],
+    [
+      3,
+      2,
+      2,
+      2,
+      2,
+      2
+    ],
+    [
+      5,
+      4,
+      4,
+      5,
+      5,
+      5
+    ],
+    [
+      2,
+      2,
+      2,
+      2,
+      2,
+      2
+    ],
+    [
+      3,
+      1,
+      2,
+      2,
+      3,
+      3
+    ]
+  ],
+  "coverage": {
+    "edge_flips": 0,
+    "max_delta": 0.018832027912139893,
+    "levels": {
+      "C2": {
+        "total": 850,
+        "fixed_range": [
+          [
+            17,
+            19
+          ],
+          [
+            17,
+            19
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ]
+        ],
+        "partial": {
+          "n": 50,
+          "frames": 518,
+          "triggered": 43,
+          "full": 38,
+          "reachable": 50,
+          "lost_vs_c2": 0
+        },
+        "mixed": {
+          "n": 43,
+          "frames": 302,
+          "triggered": 35,
+          "full": 0,
+          "reachable": 17,
+          "lost_vs_c2": 0
+        },
+        "complete": {
+          "n": 10,
+          "frames": 6,
+          "triggered": 1,
+          "full": 0,
+          "reachable": 3,
+          "lost_vs_c2": 0
+        },
+        "covered": {
+          "n": 13,
+          "frames": 0,
+          "triggered": 0,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        },
+        "unknown": {
+          "n": 4,
+          "frames": 24,
+          "triggered": 2,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        }
+      },
+      "L0": {
+        "total": 2338,
+        "fixed_range": [
+          [
+            48,
+            52
+          ],
+          [
+            43,
+            45
+          ],
+          [
+            4,
+            6
+          ],
+          [
+            1,
+            1
+          ]
+        ],
+        "partial": {
+          "n": 50,
+          "frames": 1026,
+          "triggered": 50,
+          "full": 49,
+          "reachable": 50,
+          "lost_vs_c2": 0
+        },
+        "mixed": {
+          "n": 43,
+          "frames": 697,
+          "triggered": 36,
+          "full": 15,
+          "reachable": 17,
+          "lost_vs_c2": 0
+        },
+        "complete": {
+          "n": 10,
+          "frames": 219,
+          "triggered": 7,
+          "full": 3,
+          "reachable": 3,
+          "lost_vs_c2": 0
+        },
+        "covered": {
+          "n": 13,
+          "frames": 296,
+          "triggered": 13,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        },
+        "unknown": {
+          "n": 4,
+          "frames": 100,
+          "triggered": 4,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        }
+      },
+      "last": {
+        "total": 2473,
+        "fixed_range": [
+          [
+            52,
+            56
+          ],
+          [
+            45,
+            47
+          ],
+          [
+            6,
+            8
+          ],
+          [
+            1,
+            1
+          ]
+        ],
+        "partial": {
+          "n": 50,
+          "frames": 1093,
+          "triggered": 49,
+          "full": 48,
+          "reachable": 50,
+          "lost_vs_c2": 0
+        },
+        "mixed": {
+          "n": 43,
+          "frames": 696,
+          "triggered": 36,
+          "full": 15,
+          "reachable": 17,
+          "lost_vs_c2": 0
+        },
+        "complete": {
+          "n": 10,
+          "frames": 224,
+          "triggered": 7,
+          "full": 3,
+          "reachable": 3,
+          "lost_vs_c2": 0
+        },
+        "covered": {
+          "n": 13,
+          "frames": 351,
+          "triggered": 13,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        },
+        "unknown": {
+          "n": 4,
+          "frames": 109,
+          "triggered": 4,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        }
+      },
+      "L1": {
+        "total": 1478,
+        "fixed_range": [
+          [
+            28,
+            30
+          ],
+          [
+            28,
+            29
+          ],
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            0
+          ]
+        ],
+        "partial": {
+          "n": 50,
+          "frames": 786,
+          "triggered": 48,
+          "full": 44,
+          "reachable": 50,
+          "lost_vs_c2": 0
+        },
+        "mixed": {
+          "n": 43,
+          "frames": 467,
+          "triggered": 36,
+          "full": 7,
+          "reachable": 17,
+          "lost_vs_c2": 0
+        },
+        "complete": {
+          "n": 10,
+          "frames": 69,
+          "triggered": 4,
+          "full": 1,
+          "reachable": 3,
+          "lost_vs_c2": 0
+        },
+        "covered": {
+          "n": 13,
+          "frames": 129,
+          "triggered": 8,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        },
+        "unknown": {
+          "n": 4,
+          "frames": 27,
+          "triggered": 3,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        }
+      },
+      "L2": {
+        "total": 2510,
+        "fixed_range": [
+          [
+            54,
+            56
+          ],
+          [
+            46,
+            47
+          ],
+          [
+            6,
+            8
+          ],
+          [
+            1,
+            1
+          ]
+        ],
+        "partial": {
+          "n": 50,
+          "frames": 1323,
+          "triggered": 50,
+          "full": 45,
+          "reachable": 50,
+          "lost_vs_c2": 0
+        },
+        "mixed": {
+          "n": 43,
+          "frames": 747,
+          "triggered": 37,
+          "full": 16,
+          "reachable": 17,
+          "lost_vs_c2": 0
+        },
+        "complete": {
+          "n": 10,
+          "frames": 209,
+          "triggered": 6,
+          "full": 3,
+          "reachable": 3,
+          "lost_vs_c2": 0
+        },
+        "covered": {
+          "n": 13,
+          "frames": 91,
+          "triggered": 4,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        },
+        "unknown": {
+          "n": 4,
+          "frames": 140,
+          "triggered": 4,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        }
+      },
+      "L3": {
+        "total": 2510,
+        "fixed_range": [
+          [
+            54,
+            56
+          ],
+          [
+            46,
+            47
+          ],
+          [
+            6,
+            8
+          ],
+          [
+            1,
+            1
+          ]
+        ],
+        "partial": {
+          "n": 50,
+          "frames": 1323,
+          "triggered": 50,
+          "full": 45,
+          "reachable": 50,
+          "lost_vs_c2": 0
+        },
+        "mixed": {
+          "n": 43,
+          "frames": 747,
+          "triggered": 37,
+          "full": 16,
+          "reachable": 17,
+          "lost_vs_c2": 0
+        },
+        "complete": {
+          "n": 10,
+          "frames": 209,
+          "triggered": 6,
+          "full": 3,
+          "reachable": 3,
+          "lost_vs_c2": 0
+        },
+        "covered": {
+          "n": 13,
+          "frames": 91,
+          "triggered": 4,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        },
+        "unknown": {
+          "n": 4,
+          "frames": 140,
+          "triggered": 4,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        }
+      },
+      "L3_E1": {
+        "total": 2978,
+        "fixed_range": [
+          [
+            59,
+            60
+          ],
+          [
+            48,
+            48
+          ],
+          [
+            10,
+            11
+          ],
+          [
+            1,
+            1
+          ]
+        ],
+        "partial": {
+          "n": 50,
+          "frames": 1327,
+          "triggered": 50,
+          "full": 46,
+          "reachable": 50,
+          "lost_vs_c2": 0
+        },
+        "mixed": {
+          "n": 43,
+          "frames": 1146,
+          "triggered": 43,
+          "full": 16,
+          "reachable": 17,
+          "lost_vs_c2": 0
+        },
+        "complete": {
+          "n": 10,
+          "frames": 274,
+          "triggered": 8,
+          "full": 3,
+          "reachable": 3,
+          "lost_vs_c2": 0
+        },
+        "covered": {
+          "n": 13,
+          "frames": 91,
+          "triggered": 4,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        },
+        "unknown": {
+          "n": 4,
+          "frames": 140,
+          "triggered": 4,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        }
+      }
+    },
+    "empty": {
+      "L3": {
+        "total": 220,
+        "fixed_range": [
+          [
+            1,
+            1
+          ],
+          [
+            1,
+            1
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ]
+        ],
+        "partial": {
+          "n": 2,
+          "frames": 23,
+          "triggered": 2,
+          "full": 1,
+          "reachable": 2,
+          "lost_vs_c2": 0
+        },
+        "mixed": {
+          "n": 25,
+          "frames": 197,
+          "triggered": 19,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        },
+        "complete": {
+          "n": 3,
+          "frames": 0,
+          "triggered": 0,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        },
+        "covered": {
+          "n": 0,
+          "frames": 0,
+          "triggered": 0,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        },
+        "unknown": {
+          "n": 0,
+          "frames": 0,
+          "triggered": 0,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        }
+      },
+      "L3_E1": {
+        "total": 688,
+        "fixed_range": [
+          [
+            2,
+            2
+          ],
+          [
+            2,
+            2
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ]
+        ],
+        "partial": {
+          "n": 2,
+          "frames": 27,
+          "triggered": 2,
+          "full": 2,
+          "reachable": 2,
+          "lost_vs_c2": 0
+        },
+        "mixed": {
+          "n": 25,
+          "frames": 596,
+          "triggered": 25,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        },
+        "complete": {
+          "n": 3,
+          "frames": 65,
+          "triggered": 2,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        },
+        "covered": {
+          "n": 0,
+          "frames": 0,
+          "triggered": 0,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        },
+        "unknown": {
+          "n": 0,
+          "frames": 0,
+          "triggered": 0,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        }
+      }
+    }
+  }
+}

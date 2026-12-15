@@ -1,0 +1,33 @@
+{
+  "status": "candidate_only_unlabeled",
+  "candidate_rows": 40,
+  "candidate_talks": 40,
+  "duration_bins": {
+    "short": 20,
+    "long": 20
+  },
+  "overlap_counts": {
+    "short_window_finetune": 0,
+    "sft_v2_finetune": 0,
+    "probe_train": 0,
+    "probe_calibration": 0,
+    "c2_locked_dev": 0,
+    "old_35": 0,
+    "old_128": 0,
+    "old_60": 0,
+    "mixed_1541": 0,
+    "old_20": 0,
+    "pilot_200": 0,
+    "confirm50_and_protected_union": 0,
+    "mixed_window_overlap_talks": 0
+  },
+  "overlap_all": 0,
+  "confirm50_sealed": true,
+  "confirm50_manifest_read": false,
+  "reviewer_forms": [
+    40,
+    40
+  ],
+  "independent_labels_returned": 0,
+  "six_arm_admission": false
+}

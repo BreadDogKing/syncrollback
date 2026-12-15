@@ -9,6 +9,7 @@ import statistics
 
 import numpy as np
 
+from stage01.c2_semantics import outcome_counts
 from blind_rate import parse
 from blind_delta import prior, root, read
 from stage01.c2_translation import audit_repeated_pair, audit_translation, fixed_schedule, source_targets
@@ -151,12 +152,13 @@ def analysis():
             streaks = [max((len(list(items)) for flag,items in groupby(x) if flag),default=0) for x in waits]
             special = table[(anomaly,)+k]
             abnormal = [special['judgments'][w] for u,w in known if u==anomaly]
+            outcomes = outcome_counts(words)
             stats[label] = dict(
+                **outcomes,
                 timely=sum(j['timely'] for j in words), final=sum(j['final'] for j in words),
                 rescued=sum(j['late'] and j['final'] for j in words),
-                miss=sum(not j['final'] and j['wrong'] is None for j in words),
-                wrong=sum(j['wrong'] is not None for j in words),
-                double=sum(j['double'] is not None for j in words),
+                miss=outcomes['final_missed'],
+                wrong=outcomes['first_wrong'],
                 conflict=sum(j['conflict'] for j in words),
                 lost=sum(j['timely'] and j['lost'] for j in words), waits=sum(map(sum,waits)),
                 streak=max(streaks), long_wait=sum(z>=5 for z in streaks),

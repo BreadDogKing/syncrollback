@@ -510,6 +510,15 @@ def physical_word_observations(record: dict, turns: Sequence[dict]) -> dict:
             or turns[-1]["end_sample"] != record["samples"] or turns[-1]["planned_retain_frames"]):
         raise ValueError("Incomplete physical turn ledger")
     for i, turn in enumerate(turns):
+        # Legacy receipts stored S as adapted_valid_frames. Only pre-decode shortens D.
+        encoded = turn.get("encoder_valid_frames", turn["adapted_valid_frames"])
+        pre = turn.get("policy", "").startswith("pre_decode_")
+        draft = turn.get("llm_draft_frames", None if pre else encoded)
+        if (encoded != turn["adapted_valid_frames"]
+                or draft != encoded - (turn["planned_retain_frames"] if pre else 0)
+                or (pre and (draft != turn["committed_audio_frames"]
+                             or turn["llm_repeated_frames"] != 0))):
+            raise ValueError("Encoder, draft and commit counts disagree")
         old = turn["actual_resubmitted_old_frames"]
         planned = turns[i-1]["planned_retain_frames"] if i else 0
         cursor = i * CHUNK

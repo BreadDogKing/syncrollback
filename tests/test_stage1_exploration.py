@@ -70,3 +70,27 @@ def test_exact_quota_and_receipt_including_short_final():
     turns[1]['raw_slice_start_sample'] += FRAME
     with pytest.raises(ValueError):
         physical_word_observations(rec, turns)
+
+
+def test_predecode_receipt_rejects_wrong_draft_and_double_subtraction():
+    from stage01.causal_boundaries import CHUNK, FRAME, reference_cut
+    from stage01.evaluate_stage1 import physical_word_observations
+
+    words = [[CHUNK-FRAME, CHUNK+FRAME]]
+    record = dict(id="sample", samples=CHUNK+FRAME, word_intervals=words,
+                  cuts=[dict(cut=CHUNK, **reference_cut(words, CHUNK))])
+    turns = []
+    for k, encoded, draft in [(0, 48, 47), (1, 2, 2)]:
+        start = k*(CHUNK-FRAME)
+        turns.append(dict(utt_id="sample", policy="pre_decode_c2", turn_idx=k, is_final_turn=bool(k),
+                          end_sample=CHUNK+k*FRAME, new_start_sample=k*CHUNK, received_start_sample=start,
+                          carried_samples=k*FRAME, actual_resubmitted_old_frames=k,
+                          planned_retain_frames=1-k, raw_slice_start_sample=start, llm_old_end_sample=k*CHUNK,
+                          adapted_valid_frames=encoded, encoder_valid_frames=encoded,
+                          num_audio_frames_in_turn=encoded, llm_draft_frames=draft,
+                          committed_audio_frames=draft, llm_repeated_frames=0))
+    assert physical_word_observations(record, turns)["total"] == 1
+    for field, bad in (("llm_draft_frames", 48), ("committed_audio_frames", 46),
+                       ("encoder_valid_frames", 47), ("llm_repeated_frames", 1)):
+        with pytest.raises(ValueError, match="Encoder, draft"):
+            physical_word_observations(record, [dict(turns[0], **{field: bad}), turns[1]])
