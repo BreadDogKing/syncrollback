@@ -119,3 +119,40 @@ class AlignmentRows:
         self.queries.clear()
         self.keys.clear()
         return audio, stats
+
+    def finish_full_argmax(self, count: int) -> tuple[torch.Tensor, list[int]]:
+        """Return argmax key positions without materializing dense probabilities.
+
+        The result has shape [layers, query_heads, count + 1]. It matches the
+        full-sequence argmax used in AlignAtt4LLM's Translation Score.
+        """
+        pos = self.positions[0]
+        if (len(self.keys) != self.layers or len(self.scales) != 1 or len(pos) != count + 1
+                or pos != list(range(pos[0], pos[0] + count + 1))
+                or any(self.positions[i] != pos for i in range(self.layers))):
+            raise ValueError("Missing layer, row or key")
+        scale, = self.scales
+        if self.heads % self.groups or scale <= 0:
+            raise ValueError("Invalid group size or attention scale")
+        # record_rotated_qk already removed the batch dimension. Keep every
+        # query head, including all queries sharing the same grouped key.
+        rows = len(pos)
+        keys = pos[-1] + 1
+        hidden = torch.arange(keys)[None, :] > torch.tensor(pos)[:, None]
+        layer_argmax = []
+        for layer in range(self.layers):
+            q = torch.cat(self.queries[layer], dim=1).cpu().float()
+            k = self.keys[layer].cpu().float()
+            if q.shape != (self.heads, rows, k.size(-1)) or k.shape[:2] != (self.groups, keys):
+                raise ValueError("Inconsistent Q/K shape")
+            grouped = q.reshape(self.groups, -1, k.size(-1))
+            scores = (grouped @ k.transpose(-2, -1)).view(self.heads, rows, keys)
+            scores.mul_(scale).masked_fill_(hidden, -torch.inf)
+            winners = scores.max(dim=-1)
+            if not torch.isfinite(winners.values).all():
+                raise ValueError("Invalid attention score")
+            layer_argmax.append(winners.indices)
+        result = torch.stack(layer_argmax)
+        self.queries.clear()
+        self.keys.clear()
+        return result, pos
