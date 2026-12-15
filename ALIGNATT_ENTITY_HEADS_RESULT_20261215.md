@@ -1,45 +1,59 @@
-# Speech AlignAtt head selection, En→Zh
+# En→Zh 语音 AlignAtt 实体定位与流式留尾
 
-## Finding
+**建议保留新八头作为全句实体定位工具，暂缓用它直接替换在线留尾组件。** 在独立录音上，给定参考译文时，新头组的实体定位得分比旧头组高 28.36 个百分点。固定旧流式规则回放时，3 个在预算内可以完整重听的欠译词都没有留够。
 
-A frozen step-500 speech translation model has a stable set of readback attention heads for locating high-confidence named entities in long speech. The selected eight-head group's Translation Score was 0.729 on 1,000 discovery utterances and 0.604 on the independent recording-level holdout. This supports AlignAtt as an alignment signal for this checkpoint. No online translation quality or latency benefit was measured.
+## 选头与独立验证
 
-The selected zero-based layer/head pairs are (15,9), (15,11), (15,8), (19,27), (18,15), (12,24), (13,14), and (17,25).
+固定 step500，使用真实自然语段，先在英文转录找专名，再做双语标注。1,000 条入选语音来自 431 段录音，时长 10.00–29.92 秒，平均 15.55 秒。每句至少两个不同实体，平均 3.632 个。共 3,718 次实体提及、11,051 个目标词片。991 句有至少 3 处英文词面候选。
 
-## Data and annotation
+982 句使用机器转录与机器译文，其中 308 句由 Qwen3-32B-AWQ 翻译，674 句由 DeepSeek 翻译。另 18 句使用人工参考译文。DeepSeek v4.1 Flash 给出对齐和实体置信度，两项均须达到 0.80。机器译文另由同一模型在看不到首轮分数的条件下复核专名。置信度未经人工校准。针对试标后保留的 20 句，独立强制对齐器与 ASR 词时间在 69 次提及中有 68 次重叠，中点绝对差中位数 40 毫秒，P90 为 288 毫秒。完全不重叠的样本在冻结前剔除。
 
-The frozen discovery set contains 1,000 unique utterances from 431 recordings. Mean duration is 15.55 seconds, with 3.63 distinct named entities per utterance. The sample contains 982 machine-translated utterances and 18 utterances with human reference translations. Audio, sentence text, identifiers, and manifests are excluded from this review snapshot.
+按 AlignAtt4LLM 的读回行取已读入目标词片后的注意力。源词的时间区间分别投影到 20 毫秒帧后取并集。组内先平均全可见键概率，再取峰。峰落在允许的语音帧内才算命中。TS 先在每句的有效目标词片上算命中比例，再逐句等权平均。以单头 TS 排名选前八，平分按层号和头号升序。层号和头号从零开始。
 
-Candidate selection scanned the English transcript for names and entity-like phrases before model labeling. A bilingual model supplied word alignment, anchor type, and separate alignment and anchor confidence scores. Both scores had to be at least 0.80. A second request from the same model checked that paired names refer to the same entity. It did not see the initial confidence values. This second pass is model review, not human calibration.
+- 新八头为 (15,9)、(15,11)、(15,8)、(19,27)、(18,15)、(12,24)、(13,14)、(17,25)。
+- 旧八头为[首轮 AlignAtt 实验的 readback K8](runs/en_zh_960ms_alignatt_20261214_r1/REPORT.md)，依次为 (5,4)、(15,11)、(12,24)、(11,10)、(12,25)、(19,27)、(13,10)、(5,13)。C2 为单独的声学探针。早期全句冒烟测试因丢失查询头维度而作废，旧八头的来源和本次比较不受影响。
 
-## Results
+| 全句读回 TS | 新八头 | 旧八头 | 固定随机八头 | 全部 1,152 头 |
+|---|---:|---:|---:|---:|
+| 同一发现集选头并评分，1,000 句 | 72.92% | 26.68% | 0% | 0% |
+| 按录音五折重选，逐句折外合并 | 71.33% | 26.68% | 0% | 0% |
+| 独立留出，41 句 | 60.44% | 32.07% | 0% | 0% |
 
-Translation Score counts an entity target subword when its readback attention peak falls within the corresponding English speech frames. For each group, the mean probability is taken across heads before selecting the peak.
+五折与全发现集选头重合 8、8、8、8、7 个。每折分别有 211、189、173、208、219 句，折外新头 TS 依次为 77.45%、68.92%、74.21%、69.51%、66.98%。在发现集内仅保留时长至少 15 秒的 427 句，或仅保留 2–5 个实体的 914 句，均重选出相同八头。两项均为事后稳定性检查。
 
-| Group | Discovery readback TS | Holdout readback TS |
-| --- | ---: | ---: |
-| Selected eight heads | 0.729 | 0.604 |
-| Previously fixed eight-head reference | 0.267 | 0.321 |
-| Fixed-seed random eight heads | 0.000 | 0.000 |
-| Mean across all 1,152 heads | 0.000 | 0.000 |
+独立留出按录音隔离，保留自然分布。共 129 句，67 句有任意可定位锚点，41 句有严格具名实体，主指标覆盖 201 个目标词片。其余 88 句没有严格具名锚点。五场各有 4、4、5、7、21 个有效句，全部同向。按录音配对重采样 2,000 次，种子 20261215，新减旧的 95% 区间为 [+18.49, +43.68] 个百分点。每次剔除一场，差值仍为 +25.23 至 +32.69 个百分点。41 句中仅 8 条达到 10 秒，3 条达到 15 秒，尚需更多独立长句。头组冻结后只对留出做了一次前向。相同八头在预测行的 TS 为 35.65%，旧八头为 12.26%。
 
-The previous fixed group was selected in an earlier speech diagnostic. It is a historical reference and was not a previous AlignAtt winner. That earlier AlignAtt ranking was invalid.
+## 追加诊断，固定流式规则只替换头组
 
-Five talk-grouped folds selected eight heads from four training folds and scored the held-out fold. The selected sets overlapped the full discovery selection by 8, 8, 8, 8, and 7 heads. Exact group TS values on the five held-out folds were 0.774, 0.689, 0.742, 0.695, and 0.670.
+复用首轮 960 毫秒解码的历史概率和已提交翻译，未执行新分支解码。该批录音与本轮选头和留出均隔离，但用于旧头的原始挑选和阈值标定，比较对旧头有利。流式定位只在可见音频列中取峰，按录音等权，容许 40 毫秒误差。样本含普通内容词，无法与全句 TS 直接比较。
 
-The independent holdout preserved five complete recordings and their natural sentence distribution. Of 129 utterances, 67 had a projectable label, 41 had strict named-entity anchors, and 88 had no strict named anchor. The strict subset contained 201 target subwords. Selected-group readback TS exceeded the prior fixed reference by 0.284, with a paired recording-bootstrap 95% interval of [0.185, 0.437]. The interval uses five recordings and 41 strict-anchor utterances, so the result needs wider validation.
+| 流式诊断 | 新八头 | 旧八头 |
+|---|---:|---:|
+| 179 个可见锚点，20 场 | 91.52% | 98.76% |
+| 其中 40 个历史锚点 | 83.85% | 93.75% |
+| 32 段移词干预，平均绝对误差 | 58.0 ms | 51.5 ms |
+| 末尾添加 160 ms 静音，平均绝对漂移 | 57.1 ms | 2.7 ms |
 
-## Verification and limits
+在 120 个非末轮切点上，使用原有分位、置信阈值、词首修正和 35 帧上限。联合计划取头组和声学探针建议的较大值。103 个正例里有 10 个完整欠译词，其中 7 个超过帧数上限。13 个负例无待译尾段，另 4 个不确定项只计费。以下为 103 个正例的完整覆盖数，按全局计划帧数配额匹配。
 
-- Ascend 910B evaluation covered all 1,000 utterances. Exact group scores were recomputed after freezing the selected set.
-- Five-fold selection overlap was at least 7 of 8 heads in every fold.
-- The separate holdout was evaluated once after head selection.
-- The CPU suite in this review snapshot passed 234 tests. A compatibility guard also handles older PEFT releases without newer LoRAConfig flags. A 13-utterance 910B implementation check matched 964,224 individual-head and 2,511 group peaks against an independent probability calculation.
-- Confidence ratings were not calibrated against human labels. Most discovery utterances have machine translations.
-- This experiment measures entity alignment. It does not measure translation quality, streaming delay, or downstream policy benefit.
+| 总计划帧 | 固定留尾 | 声学探针 C2 | 旧头联合 | 新头联合 |
+|---:|---:|---:|---:|---:|
+| 850 | 17 | 38 | 16 | 11 |
+| 1,200 | 22 | 39 | 23 | 21 |
+| 1,800 | 37 | 46 | 45 | 54 |
+| 2,107 | 40 | 47 | 56 | 55 |
+| 2,338 | 51 | 52 | 67 | 57 |
 
-## Reviewer questions
+新头联合在五档都未完整覆盖 3 个上限内的欠译词，且对 13 个负例有 8 个误留。两例因头间峰位分散而回退到探针，另一例低估所需长度。追加的 8 组受控语音中，中文前缀延长后有 7 组减少留尾，但表达完整后 8 组仍建议留尾。本轮没有测量真正重送给模型的旧帧、翻译质量、延迟或 En→De 结果。
 
-1. Is five-recording holdout evidence sufficient to proceed to a larger independent corpus?
-2. Should the next test use a fixed-budget streaming intervention with the selected group, all heads, and a no-attention control?
-3. What human annotation sample would provide an adequate calibration estimate for the model-rated anchor confidence?
+## 验证及评审问题
+
+- 在 Ascend 910B 上完整评分两轮，各 1,000 句。读回和预测共 2,304,000 个逐句单头分数逐项一致，三组共同对照的 6,000 个分数也一致。另有 13 条实现核验语音，与独立重算相比，964,224 个单头和 2,511 个头组峰位均无差异。
+- 使用 NumPy 执行下列第一条命令可从匿名录音级统计复算折外均值、配对区间和逐场剔除范围。第二条为 CPU 回归入口。隔离设备与可选插件后，评审快照 234 项测试通过。代码包含旧版 PEFT 可选 LoRA 属性兼容处理。逐句复现实验仍需要受控数据和权重。
+
+```bash
+python3 runs/en_zh_960ms_alignatt_20261214_r1/check_entity_summary.py
+python3 -m pytest tests/ -q
+```
+
+评审重点是长句留出覆盖是否足够，是否需要在独立材料上分别标定触发与回放长度，以及如何人工核验机器译文中的专名。

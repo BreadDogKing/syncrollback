@@ -6,6 +6,8 @@
 
 ## 2026-12-15 更新
 
+[AlignAtt 实体选头与流式留尾](ALIGNATT_ENTITY_HEADS_RESULT_20261215.md) 在 1,000 条长句上选头，独立留出 41 条有效句的读回 TS 为 60.44%，旧 AlignAtt 八头为 32.07%。流式历史回放中，3 个预算内可回放的完整欠译词均未留够。请结合[匿名汇总复算脚本](runs/en_zh_960ms_alignatt_20261214_r1/check_entity_summary.py)审核证据边界。
+
 [C2 四臂实测与结论](runs/en_zh_960ms_c2_translation_20261215_r1/REPORT.md) 已覆盖 40 场、60 条英中开发样本。等预算下严格完整覆盖在自然组净增 42 个、困难组净增 50 个。策略隐藏的 AI 初评中，按时正确两组均净少 1 个，待独立双语复核。请优先核对[配对表与质量延迟](runs/en_zh_960ms_c2_translation_20261215_r1/TABLES.md)、[审读边界](runs/en_zh_960ms_c2_translation_20261215_r1/REVIEW.md)、[开发曲线](runs/en_zh_960ms_c2_translation_20261215_r1/DEV_CURVE.md)和[同历史分叉](runs/en_zh_960ms_c2_translation_20261215_r1/WITNESS_RESULTS.md)。原准入判定保持。
 
 ## 先看这四项证据
@@ -69,7 +71,3 @@
 ## 发布范围
 
 这里保留聚合报告、实验协议、配置和支撑代码。内网路径、主机名及调度配置用占位符替换，报告省略部分内部标识；涉及这些占位符的补充脚本须改用本地设置。未发布模型权重、训练与评测数据、逐样本运行输出、完整日志、盲评底稿或第三方基线源码（未核实再分发许可）；内置 OmniSTEval 保留其原许可。
-
-### 2026-12-15 speech AlignAtt heads
-
-[Speech En→Zh entity-head results](ALIGNATT_ENTITY_HEADS_RESULT_20261215.md) reports a named-entity head selection over 1,000 long utterances and a single evaluation on five independent recordings. The public snapshot contains only aggregate results and the tested attention/group-scoring code. Source audio, sentence-level records, manifests, model weights, provider responses, and internal paths remain in the experiment workspace.
