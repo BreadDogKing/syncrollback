@@ -69,3 +69,7 @@
 ## 发布范围
 
 这里保留聚合报告、实验协议、配置和支撑代码。内网路径、主机名及调度配置用占位符替换，报告省略部分内部标识；涉及这些占位符的补充脚本须改用本地设置。未发布模型权重、训练与评测数据、逐样本运行输出、完整日志、盲评底稿或第三方基线源码（未核实再分发许可）；内置 OmniSTEval 保留其原许可。
+
+### 2026-12-15 speech AlignAtt heads
+
+[Speech En→Zh entity-head results](ALIGNATT_ENTITY_HEADS_RESULT_20261215.md) reports a named-entity head selection over 1,000 long utterances and a single evaluation on five independent recordings. The public snapshot contains only aggregate results and the tested attention/group-scoring code. Source audio, sentence-level records, manifests, model weights, provider responses, and internal paths remain in the experiment workspace.
