@@ -472,3 +472,42 @@ def test_full_argmax_keeps_distinct_queries_inside_grouped_kv_head():
     peaks, positions = observer.finish_full_argmax(1)
     assert positions == [3, 4]
     assert peaks.tolist() == [[[0, 0], [1, 1], [2, 2], [3, 3]]]
+
+
+def test_alignatt_frontier_readback_and_peak():
+    import numpy as np
+    from stage01.alignatt_frontier import replay_frontiers
+
+    # 两头先平均概率，低质量末行和标点不改变最后一个可信位置。
+    a = np.zeros((2, 6, 96))
+    for i, peak in enumerate((90, 66, 71, 76)):
+        a[:, i, peak] = .60
+        a[:, i, peak + 2] = .20
+        a[:, i, peak + 5] = .20
+    a[:, 4, 94] = .01
+    a[:, 5, 95] = 1
+    plans = replay_frontiers(a, list(range(5)), .5, 4, [1.] * 48, [], 0)
+    assert [plans[k]["front"] for k in ("q85", "q70", "peak", "last")] == [80, 77, 75, 77]
+    assert [plans[k]["joint"] for k in ("q85", "q70", "peak", "last")] == [16, 19, 21, 19]
+    a[:, 0] = 0
+    a[0, 0, 51] = a[1, 0, 84] = 1
+    for indices in ([], [0], [4]):
+        fallback = replay_frontiers(a, indices, .5, 4, [1.] * 48, [], 6)
+        assert all(r["front"] is None and r["joint"] == 6 for r in fallback.values())
+
+
+def test_alignatt_frontier_boundaries():
+    import numpy as np
+    from stage01.alignatt_frontier import replay_frontiers
+
+    a = np.zeros((2, 1, 48))
+    a[:, 0, 27] = .5
+    for count, expected in ((3, 0), (4, 24)):
+        vad = [0.] * (48 - count) + [.5] * count
+        data = replay_frontiers(a, [0], .5, 0., vad, [32, 24], 6)
+        assert all(r["translation"] == expected and r["joint"] == max(6, expected)
+                   for r in data.values())
+    a[:, 0, 27] = 0
+    a[:, 0, 0] = 1
+    plans = replay_frontiers(a, [0], .5, 0., [1.] * 48, [], 0)
+    assert all(r["joint"] == 35 for r in plans.values())

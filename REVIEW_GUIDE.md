@@ -6,7 +6,7 @@
 
 ## 2026-12-15 更新
 
-[AlignAtt 实体选头与流式留尾](ALIGNATT_ENTITY_HEADS_RESULT_20261215.md) 在 1,000 条长句上选头，独立留出 41 条有效句的读回 TS 为 60.44%，旧 AlignAtt 八头为 32.07%。流式历史回放中，3 个预算内可回放的完整欠译词均未留够。请结合[匿名汇总复算脚本](runs/en_zh_960ms_alignatt_20261214_r1/check_entity_summary.py)审核证据边界。
+[AlignAtt 实体选头与流式留尾](ALIGNATT_ENTITY_HEADS_RESULT_20261215.md) 在 1,000 条长句上选头，独立留出 41 条有效句的读回 TS 为 60.44%，旧 AlignAtt 八头为 32.07%。固定旧阈值回放时，3 个上限内的完整欠译词均未留够。五折重标定后，2,338 帧总计划下末行峰值可覆盖 3 个，但 13 个无尾段切点全部误留。请结合[匿名汇总复算脚本](runs/en_zh_960ms_alignatt_20261214_r1/check_entity_summary.py)审核证据边界。
 
 [C2 四臂实测与结论](runs/en_zh_960ms_c2_translation_20261215_r1/REPORT.md) 已覆盖 40 场、60 条英中开发样本。等预算下严格完整覆盖在自然组净增 42 个、困难组净增 50 个。策略隐藏的 AI 初评中，按时正确两组均净少 1 个，待独立双语复核。请优先核对[配对表与质量延迟](runs/en_zh_960ms_c2_translation_20261215_r1/TABLES.md)、[审读边界](runs/en_zh_960ms_c2_translation_20261215_r1/REVIEW.md)、[开发曲线](runs/en_zh_960ms_c2_translation_20261215_r1/DEV_CURVE.md)和[同历史分叉](runs/en_zh_960ms_c2_translation_20261215_r1/WITNESS_RESULTS.md)。原准入判定保持。
 
