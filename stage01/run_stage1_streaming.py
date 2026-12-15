@@ -124,6 +124,7 @@ def stream_single_utterance(
     word_intervals: Optional[Sequence[Sequence[int]]] = None,
     mfa_error: Optional[str] = None,
     fixed_quotas: Optional[Sequence[int]] = None,
+    probe_trigger: float = 0.5,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
     """Run one full streaming utterance/talk and return `(omnisteval_instance, turn_audit_rows)`."""
     sr = model.sample_rate
@@ -135,12 +136,15 @@ def stream_single_utterance(
                 or len(fixed_quotas) != max(0, (total_samples - 1) // chunk_samples)
                 or any(not 0 <= n <= max_retain_frames for n in fixed_quotas)):
             raise ValueError("Invalid predetermined fixed quotas")
-    independent = policy in {'probe_only', 'mfa_word_holdback'}
+    online = policy in {"probe_only", "repeated_input_c2"}
+    if not 0 <= probe_trigger <= 1 or (not online and probe_trigger != 0.5):
+        raise ValueError("Invalid probe trigger or policy")
+    independent = online or policy == "mfa_word_holdback"
     if independent:
         if enable_external_tail_truncation or observer is not None:
             raise ValueError('Independent policies forbid truncation and observer')
-        if (policy == 'probe_only') != (probe is not None):
-            raise ValueError('Only probe_only requires a probe')
+        if online != (probe is not None):
+            raise ValueError('Online acoustic policies require a probe')
         if (chunk_samples, spf, max_retain_frames) != (CHUNK, FRAME, CAP):
             raise ValueError('Exploratory policies require 960 ms, 20 ms frames and cap 35')
         if policy == 'mfa_word_holdback' and not word_intervals and not mfa_error:
@@ -217,6 +221,7 @@ def stream_single_utterance(
                 p_u[0].cpu(),
                 p_a[0].cpu(),
                 max_subword_holdback_frames=CAP,
+                unfinished_cut_threshold=probe_trigger,
             )
 
         draft_out = model.draft_turn(
@@ -267,8 +272,8 @@ def stream_single_utterance(
             pre_tail_safe_eos = False
             consumed_frontier = S
         elif independent:
-            if policy == 'probe_only':
-                selection = acoustic_plan(boundary_info, S)
+            if online:
+                selection = dict(acoustic_plan(boundary_info, S), trigger=probe_trigger)
             else:
                 reference = reference_cut(word_intervals, next_cursor)
                 required = reference['required'] or 0
@@ -343,7 +348,7 @@ def stream_single_utterance(
             raise ValueError(f"Unknown policy: {policy}")
 
         keep_audio_frames = (
-            S if policy == "repeated_input" else max(0, S - planned_retain_frames)
+            S if policy in {"repeated_input", "repeated_input_c2"} else max(0, S - planned_retain_frames)
         )
         model.commit_turn(
             state=state,
@@ -451,6 +456,7 @@ def run_stage1_dataset(
     enable_external_tail_truncation: bool = True,
     max_kv_len: Optional[int] = None,
     streaming_prompt_mode: str = "standard",
+    probe_trigger: float = 0.5,
 ) -> Dict[str, Any]:
     """Run one full policy over a manifest and write all logs to `output_dir`."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -479,6 +485,7 @@ def run_stage1_dataset(
             chunk_ms=chunk_ms,
             max_new_tokens=max_new_tokens,
             probe=probe,
+            probe_trigger=probe_trigger,
             observer=observer,
             fixed_mean_frames=fixed_mean_frames,
             max_retain_frames=max_retain_frames,
@@ -523,8 +530,9 @@ def main() -> None:
     parser.add_argument(
         "--policy",
         required=True,
-        choices=["no_retain", "repeated_input", "fixed_holdback", "selective_retain", "probe_only", "mfa_word_holdback"],
+        choices=["no_retain", "repeated_input", "fixed_holdback", "selective_retain", "probe_only", "mfa_word_holdback", "repeated_input_c2"],
     )
+    parser.add_argument("--probe-trigger", type=float, default=0.5)
     parser.add_argument("--probe-ckpt", default="")
     parser.add_argument("--heads-json", default="")
     parser.add_argument("--chunk-ms", type=int, default=1000)
@@ -611,6 +619,7 @@ def main() -> None:
         probe=probe,
         observer=observer,
         fixed_mean_frames=fixed_mean,
+        probe_trigger=args.probe_trigger,
         max_retain_frames=args.max_retain_frames,
         enable_external_tail_truncation=not args.disable_external_truncation,
         max_kv_len=args.max_kv_len if args.max_kv_len > 0 else None,

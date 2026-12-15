@@ -145,9 +145,18 @@ def _touched_groups(parameters: dict, before: dict | None) -> dict:
 
 def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int) -> None:
     smoke = args.mode == "smoke"
-    max_steps = 1 if smoke else SAVE_STEPS[-1]
+    plans = None
+    trainer_type = MultiTurnLoRA
+    if args.retain_plan:
+        from stage01.retain_schedule import load_plans
+        from stage01.retain_sft import RetainLoRA
+
+        plans = load_plans(args.retain_plan, rows)
+        trainer_type = RetainLoRA
+    # A shorter run must not shorten the original 1000-step cosine schedule.
+    max_steps = 1 if smoke else (500 if plans else SAVE_STEPS[-1])
     model = WhisperQwenSTModel.from_simulsense_dir(**model_args)
-    trainer = MultiTurnLoRA(model, rank=16, joint_adapter=True)
+    trainer = trainer_type(model, rank=16, joint_adapter=True)
     ddp = DistributedDataParallel(trainer, device_ids=[rank], broadcast_buffers=False)
     named = dict(trainer.named_parameters())
     trainable = [param for param in named.values() if param.requires_grad]
@@ -167,12 +176,17 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
             wav, turns = _audio(row, model)
             update = index % ACCUM == 0
             with nullcontext() if update else ddp.no_sync():
-                loss = ddp(wav, turns, row["natural_end"])
+                extra = (plans[row["id"]],) if plans else ()
+                loss = ddp(wav, turns, row["natural_end"], *extra)
                 value = float(loss.detach())
                 if not math.isfinite(value):
                     raise RuntimeError(f"Nonfinite loss at step {step}, rank {rank}, sample {row['id']}")
                 (loss / ACCUM).backward()
             entry = {"id": row["id"], "step": step, "epoch": epoch, "loss": value, "microbatch": index}
+            if plans:
+                entry["policy"] = plans[row["id"]]["policy"]
+                entry["tokens"] = sum(len(ids) + 1 for _, ids in turns)
+                entry["peak_bytes"] = torch.npu.max_memory_allocated()
             if update:
                 if smoke:
                     entry["gradients"] = _touched_groups(groups, None)
@@ -203,7 +217,9 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
         _write_json(args.output_dir / "training_summary.json", {
             "mode": args.mode, "hostname": socket.gethostname(), "optimizer_steps": max_steps,
             "rows": len(rows), "world_size": WORLD, "global_batch": WORLD * ACCUM,
-            "saved_steps": [1] if smoke else list(SAVE_STEPS), "seed": SEED,
+            "saved_steps": [1] if smoke else [s for s in SAVE_STEPS if s <= max_steps], "seed": SEED,
+            **({"retain_plan_sha256": sha256(args.retain_plan), "cosine_end": SAVE_STEPS[-1],
+                "recompute_layers": True} if plans else {}),
             "manifest": str(args.manifest.resolve()), "manifest_sha256": dataset_sha,
             "model_args": {key: str(value) if key == "device" else value for key, value in model_args.items()},
             "lora_rank": 16, "lora_alpha": 32, "max_new_tokens": NEW_TOKENS, "chunk_samples": CHUNK,
@@ -218,7 +234,10 @@ def main() -> None:
     parser.add_argument("mode", choices=("smoke", "reload", "train"))
     for key in ("manifest", "output-dir", "whisper-path", "qwen-path", "simulsense-dir"):
         parser.add_argument(f"--{key}", required=True, type=Path)
+    parser.add_argument("--retain-plan", type=Path)
     args = parser.parse_args()
+    if args.retain_plan and args.mode != "train":
+        parser.error("--retain-plan is for training only")
     sys.modules.setdefault("bitsandbytes", None)
     if socket.gethostname().split(".", 1)[0] == EXCLUDED_NODE:
         raise RuntimeError(f"Refusing execution on {EXCLUDED_NODE}")
