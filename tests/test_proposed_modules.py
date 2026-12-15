@@ -422,3 +422,92 @@ def test_c2_sweep_shares_onset_search_and_accounts_for_margin():
     off = decision(Detector(), x, "onset", trigger=.8, diagnostics=True)
     assert off["planned"] == 0 and off["candidates"][0][0] == 40
     assert decision(Detector(), x, "vad", 10, trigger=.8)["planned"] == 0
+
+
+def test_alignatt_group_peaks_average_probabilities_before_argmax():
+    from types import SimpleNamespace
+
+    from stage01.alignatt_group_scores import full_group_peaks
+
+    logits = torch.tensor([
+        [[.55, .01, .44, .01], [.55, .01, .44, .01]],
+        [[.01, .55, .44, .01], [.01, .55, .44, .01]],
+    ]).log()
+    observer = SimpleNamespace(
+        positions={0: [2, 3]},
+        queries={0: [logits]},
+        keys={0: torch.eye(4).reshape(1, 4, 4)},
+        layers=1,
+        heads=2,
+        groups=1,
+        scales={1.0},
+    )
+    single, positions, groups = full_group_peaks(
+        observer, 1, {"pooled": [0, 1], "first": [0]},
+    )
+    assert positions == [2, 3]
+    assert single.tolist() == [[[0, 0], [1, 1]]]
+    assert groups["pooled"].tolist() == [2, 2]
+    assert groups["first"].tolist() == [0, 0]
+
+
+def test_full_argmax_keeps_distinct_queries_inside_grouped_kv_head():
+    from types import SimpleNamespace
+
+    from stage01.alignatt_diagnostic import AlignmentRows
+
+    config = SimpleNamespace(
+        num_hidden_layers=1,
+        num_attention_heads=4,
+        num_key_value_heads=1,
+    )
+    observer = AlignmentRows(config, forced_tokens=1)
+    queries = torch.eye(4).reshape(1, 4, 1, 4).expand(1, 4, 2, 4)
+    keys = torch.cat((torch.eye(4), torch.zeros(1, 4))).reshape(1, 1, 5, 4)
+    mask = torch.ones(2, 5, dtype=torch.bool).tril(diagonal=3)[None, None]
+    observer.record_mask(0, mask)
+    observer.record_rotated_qk(
+        layer_idx=0, query_states=queries, key_states=keys, scaling=0.5,
+    )
+    peaks, positions = observer.finish_full_argmax(1)
+    assert positions == [3, 4]
+    assert peaks.tolist() == [[[0, 0], [1, 1], [2, 2], [3, 3]]]
+
+
+def test_alignatt_frontier_readback_and_peak():
+    import numpy as np
+    from stage01.alignatt_frontier import replay_frontiers
+
+    # 两头先平均概率，低质量末行和标点不改变最后一个可信位置。
+    a = np.zeros((2, 6, 96))
+    for i, peak in enumerate((90, 66, 71, 76)):
+        a[:, i, peak] = .60
+        a[:, i, peak + 2] = .20
+        a[:, i, peak + 5] = .20
+    a[:, 4, 94] = .01
+    a[:, 5, 95] = 1
+    plans = replay_frontiers(a, list(range(5)), .5, 4, [1.] * 48, [], 0)
+    assert [plans[k]["front"] for k in ("q85", "q70", "peak", "last")] == [80, 77, 75, 77]
+    assert [plans[k]["joint"] for k in ("q85", "q70", "peak", "last")] == [16, 19, 21, 19]
+    a[:, 0] = 0
+    a[0, 0, 51] = a[1, 0, 84] = 1
+    for indices in ([], [0], [4]):
+        fallback = replay_frontiers(a, indices, .5, 4, [1.] * 48, [], 6)
+        assert all(r["front"] is None and r["joint"] == 6 for r in fallback.values())
+
+
+def test_alignatt_frontier_boundaries():
+    import numpy as np
+    from stage01.alignatt_frontier import replay_frontiers
+
+    a = np.zeros((2, 1, 48))
+    a[:, 0, 27] = .5
+    for count, expected in ((3, 0), (4, 24)):
+        vad = [0.] * (48 - count) + [.5] * count
+        data = replay_frontiers(a, [0], .5, 0., vad, [32, 24], 6)
+        assert all(r["translation"] == expected and r["joint"] == max(6, expected)
+                   for r in data.values())
+    a[:, 0, 27] = 0
+    a[:, 0, 0] = 1
+    plans = replay_frontiers(a, [0], .5, 0., [1.] * 48, [], 0)
+    assert all(r["joint"] == 35 for r in plans.values())
