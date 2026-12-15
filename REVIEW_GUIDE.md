@@ -12,6 +12,16 @@
 
 [C2 四臂实测与结论](runs/en_zh_960ms_c2_translation_20261215_r1/REPORT.md) 已覆盖 40 场、60 条英中开发样本。等预算下严格完整覆盖在自然组净增 42 个、困难组净增 50 个。策略隐藏的 AI 初评中，按时正确两组均净少 1 个，待独立双语复核。请优先核对[配对表与质量延迟](runs/en_zh_960ms_c2_translation_20261215_r1/TABLES.md)、[审读边界](runs/en_zh_960ms_c2_translation_20261215_r1/REVIEW.md)、[开发曲线](runs/en_zh_960ms_c2_translation_20261215_r1/DEV_CURVE.md)和[同历史分叉](runs/en_zh_960ms_c2_translation_20261215_r1/WITNESS_RESULTS.md)。原准入判定保持。
 
+## 2026-12-16 生成前留尾对照
+
+[三臂结果与限制](runs/en_zh_960ms_predecode_retain_20261216/RESULTS.md)覆盖冻结的 60 句和 180 条真实解码。生成前 C2 相对原生成后 C2 的按时正确差，自然组为 −1.57 个百分点 [−9.43, +5.84]，困难组为 −5.26 [−15.18, +5.39]。同额预算下，生成前 C2 对生成前 Fixed 的差为自然 −3.17 [−8.46, +1.45]、困难 +4.58 [−5.33, +15.26]。配对结果来自策略隐藏的 AI 初评，区间均按 talk 重采样。短输入轮数增加，困难组生成前 C2 的立即 EOS 为 60/204，原 C2 为 46/204。独立双语评分和听审仍待完成。
+
+实现范围是 `stage01/run_stage1_streaming.py`、`stage01/c2_translation.py` 与对应流水线回归测试。协议、实现核对和 910B 验证见[实施说明](runs/en_zh_960ms_predecode_retain_20261216/IMPLEMENTATION.md)及[解码协议](runs/en_zh_960ms_predecode_retain_20261216/PROTOCOL.md)。本快照未包含逐句记录、源音频、权重、盲态卡片或策略键。
+
+在项目 CPU 容器中运行 `python3 -Bu -c 'import sys,pytest; sys.modules["bitsandbytes"]=None; sys.modules["torch_npu"]=None; sys.exit(pytest.main(["tests/","-q"]))'`，246 项通过。真实解码与 XCOMET-XL 验证在 Ascend 910B 上完成。
+
+评审请判断生成前 C2 与原 C2 的配对差异是否支持翻译改善，短输入立即 EOS 增多对应用风险的影响，以及生成前 C2 相对同额 Fixed 的动态收益是否稳定。当前词级评分是 AI 初评。双语复核和听审尚未完成，声学阶段结论仍开放。
+
 ## 先看这四项证据
 
 | 评审问题 | 实测及结论边界 | 证据 |

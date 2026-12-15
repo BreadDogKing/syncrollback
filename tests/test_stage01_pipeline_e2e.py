@@ -261,6 +261,43 @@ def test_independent_commit_and_final_receive(policy, expected, monkeypatch):
     assert all(turn['accepted_ids'] == turn['raw_draft_ids'] for turn in turns)
 
 
+@pytest.mark.parametrize("policy,kwargs,expected_retain", [
+    ("pre_decode_c2", {"probe": _TailTruncationProbe()}, 9),
+    ("pre_decode_fixed", {"fixed_quotas": [8]}, 8),
+    ("pre_decode_mfa", {"word_intervals": [[10560, 15520]]}, 15),
+])
+def test_pre_decode_policies_draft_and_commit_the_same_prefix(policy, kwargs, expected_retain):
+    model = _FakeStreamingModel()
+    _, turns = stream_single_utterance(
+        model, np.zeros(15360 + 320, dtype=np.float32), utt_id=policy, tgt_lang="zh",
+        policy=policy, chunk_ms=960, enable_external_tail_truncation=False, **kwargs)
+    assert [t["planned_retain_frames"] for t in turns] == [expected_retain, 0]
+    assert [t["llm_draft_frames"] for t in turns] == [48 - expected_retain, expected_retain + 1]
+    assert model.committed_audio_frames == [48 - expected_retain, expected_retain + 1]
+    assert [t["committed_audio_frames"] for t in turns] == [t["llm_draft_frames"] for t in turns]
+    assert [t["llm_repeated_frames"] for t in turns] == [0, 0]
+
+
+def test_pre_decode_zero_retain_matches_no_retain_draft_lengths():
+    class NoBoundaryProbe:
+        def predict_probs(self, raw):
+            z = torch.zeros((1, raw.shape[1]))
+            return z, z, z
+
+    wav = np.zeros(15360 + 320, dtype=np.float32)
+    baseline = _FakeStreamingModel()
+    candidate = _FakeStreamingModel()
+    _, base_turns = stream_single_utterance(
+        baseline, wav, utt_id="zero", tgt_lang="zh", policy="no_retain", chunk_ms=960,
+        enable_external_tail_truncation=False, probe=NoBoundaryProbe())
+    _, pre_turns = stream_single_utterance(
+        candidate, wav, utt_id="prezero", tgt_lang="zh", policy="pre_decode_c2", chunk_ms=960,
+        enable_external_tail_truncation=False, probe=NoBoundaryProbe())
+    assert [t["planned_retain_frames"] for t in pre_turns] == [0, 0]
+    assert [t["llm_draft_frames"] for t in pre_turns] == [t["num_audio_frames_in_turn"] for t in base_turns]
+    assert [t["committed_audio_frames"] for t in pre_turns] == [t["committed_audio_frames"] for t in base_turns]
+
+
 def test_repeated_input_matches_fixed_budget_and_commits_all_audio():
     wav = np.zeros(16000 * 2 + 6400, dtype=np.float32)
     fixed_model = _FakeStreamingModel()
