@@ -4,6 +4,10 @@
 
 **建议暂缓扩大实验。** 等预算分配可以提高声学覆盖，但一次性复验的静音误留超限。两个翻译诊断均缺少足够证据证明动态分配能稳定改善按时补译。当前保留未合并原生推理，AlignAtt 仅用于诊断。原 Stage A 延迟判定不变，`pilot_200` 未启动，`confirm50` 继续封存。
 
+## 留尾感知训练和五臂交叉评估
+
+[第 500 步实测结论](runs/en_zh_960ms_retain_sft_20261215_r1/RESULTS.md)与[配对区间及完整指标](runs/en_zh_960ms_retain_sft_20261215_r1/RESULT_TABLES.md)覆盖两个底座、60 句和 900 条真实解码。新 C2 的严格按时正确数在自然组净增 1 词、困难组净减 5 词，等预算优势未能稳定复现。保持原准入判定。独立双语复核和听审仍待完成。
+
 ## 2026-12-15 更新
 
 [C2 四臂实测与结论](runs/en_zh_960ms_c2_translation_20261215_r1/REPORT.md) 已覆盖 40 场、60 条英中开发样本。等预算下严格完整覆盖在自然组净增 42 个、困难组净增 50 个。策略隐藏的 AI 初评中，按时正确两组均净少 1 个，待独立双语复核。请优先核对[配对表与质量延迟](runs/en_zh_960ms_c2_translation_20261215_r1/TABLES.md)、[审读边界](runs/en_zh_960ms_c2_translation_20261215_r1/REVIEW.md)、[开发曲线](runs/en_zh_960ms_c2_translation_20261215_r1/DEV_CURVE.md)和[同历史分叉](runs/en_zh_960ms_c2_translation_20261215_r1/WITNESS_RESULTS.md)。原准入判定保持。

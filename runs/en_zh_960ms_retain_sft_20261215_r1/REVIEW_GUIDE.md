@@ -1,6 +1,6 @@
-# Retain-aware SFT review
+# Retain-aware SFT results
 
-This selective snapshot follows base 729aa080 from review/en-zh-c2-translation-20261215. It includes the acoustic plan, tree-view training path, paired diagnostic entry points, and synthetic regression tests. It excludes training data, per-utterance ledgers, blind keys, probe/model weights, checkpoints, and full logs.
+Read the [development results](RESULTS.md) and [paired tables](RESULT_TABLES.md) first. The previous checkpoint admission report covers implementation tests. Results use 900 free decodes. Word judgments await independent review.
 
 ## Reading order
 
@@ -14,10 +14,10 @@ This selective snapshot follows base 729aa080 from review/en-zh-c2-translation-2
 
 - Do branch visibility, RoPE positions, shared audio gradients, and duplicate supervision match delayed commit behavior?
 - Are 4D boolean mask semantics stable on this Transformers and Qwen3 path?
-- Do the short control and resource stress test support a formal training run?
+- Do the paired results justify a larger trial given single-sentence sensitivity and the missing independent review?
 
 ## Validation
 
-Run python3 -m pytest tests/test_retain_sft.py -q in an environment with the repository test dependencies.
+Run `python3 -m pytest tests/test_retain_sft.py -q` with the repository dependencies for the synthetic checks. For the controlled evaluation, set PYTHONPATH to the repository root and run `python3 verify_results.py`, `python3 verify_quality.py` and `python3 coverage_pairs.py` from this run directory with the private inputs. The quality check also requires the previous evaluation environment and the three-track timing module. The checks covered 900 receipts, 30 aggregate rows and 114 newly covered strict targets. No source audio, blind forms, rating keys, raw model outputs or weights are distributed.
 
 This snapshot reports no demonstrated translation improvement. The prior one-shot acoustic failure remains in force. pilot_200 is paused and confirm50 remains sealed.
