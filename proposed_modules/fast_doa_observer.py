@@ -518,3 +518,123 @@ def calibrate_top_alignment_heads(
     scores /= max(1, num_tokens)
     flat_top = torch.topk(scores.reshape(-1), k=min(top_k, num_layers * num_heads)).indices.tolist()
     return [(idx // num_heads, idx % num_heads) for idx in flat_top]
+
+
+def commit_flags(stop_reason: str, raw_draft, accepted) -> dict[str, bool]:
+    """Keep the model's stop action separate from the user's visible turn."""
+    return dict(immediate_eos_wait=stop_reason == "eos" and len(raw_draft) == 0,
+                all_draft_truncated=len(raw_draft) > 0 and len(accepted) == 0,
+                empty_committed_turn=len(accepted) == 0)
+
+
+def _risk_suffix(state, words, candidates, end, acoustic, probs, tau_commit, flush):
+    """Test only the contiguous lexical suffix. Trailing punctuation follows its word."""
+    m = len(probs)
+    evidence = []
+    if not candidates or flush:
+        return m, evidence
+    tail = candidates[-1]
+    a, b = tail.start_frame, tail.end_frame
+    if acoustic:
+        # An acoustic fallback defines a risk window, never a word boundary.
+        a = max(a, end-acoustic)
+    elif (end-a > 35 or any(c.state == "COVERED" and c.start_frame <= a and c.end_frame >= b
+                            for c in state.cells.values())):
+        return m, evidence
+    for word in reversed(words):
+        share = float(word.distribution[a:b].sum())
+        p = min(probs[i] for i in word.indices)
+        anchored = bool(word.weight and a <= word.peak < b and share >= .35)
+        risky = anchored and (bool(acoustic) or p < tau_commit)
+        evidence.append(dict(rows=list(word.indices), peak=word.peak, interval=[a, b],
+                             mass=word.audio_mass, mad=word.mad, share=share, min_prob=p,
+                             reliable=bool(word.weight), risky=risky,
+                             reason="OPEN_TAIL" if acoustic else "closed_uncertain"))
+        if not risky:
+            break
+        m = word.indices[0]
+    return m, evidence
+
+
+def coordinate_semantic_turn(
+    state, *, policy, turn_index, source_start, old_end, activity, unfinished, onsets,
+    acoustic_frames, draft_ids, probabilities, parts, readback, per_head, maps,
+    stop_reason, first_step_stop_prob, final=False, abstain=False,
+    empty_policy="E0", tau_commit=.5, tau_hes=None, flush_frames=30,
+):
+    """One causal transition for both saved Readback replay and live streaming."""
+    from .coverage_state import CandidateWordSpan, budget, empty_extension, online_segments, units
+
+    if policy not in {"semantic_only", "sync_holdback_no_trunc", "sync_rollback_full"}:
+        raise ValueError("Unknown semantic policy")
+    if empty_policy not in ("E0", "E1", "E2") or not 0 <= tau_commit <= 1:
+        raise ValueError("Invalid semantic configuration")
+    if empty_policy == "E2" and (tau_hes is None or not 0 <= tau_hes <= 1):
+        raise ValueError("E2 requires a calibrated hesitation threshold")
+    n, size = len(draft_ids), len(activity)
+    if len(probabilities) != n or len(parts) != n+1 or not all(0 <= p <= 1 for p in probabilities):
+        raise ValueError("Invalid token evidence")
+    end = source_start + size
+    half = bool(size and unfinished[-1] >= .5)
+    flush = not half and size >= flush_frames and max(activity[-flush_frames:]) < .5
+    prior = dict(cells=state.snapshot(), committed_text=list(state.committed_text),
+                 semantic_status=state.semantic_status)
+    # Splice the re-encoded tail once. A chunk boundary by itself cannot close
+    # a continuous voiced segment. Keep prior edge/onset information at the seam.
+    if source_start > len(state.activity) or source_start < 0:
+        raise ValueError("Non-contiguous source timeline")
+    vad = state.activity[:source_start] + list(activity)
+    edge = state.unfinished[:source_start] + list(unfinished)
+    peaks = {t for t in state.onsets if t < source_start} | {source_start+i for i in onsets}
+    candidates = [CandidateWordSpan(a, b, opened)
+                  for a, b, opened in online_segments(vad, peaks, edge)]
+    # A cut in a half word with a weak final Ch2 frame still gets the C2 guard.
+    audio, _ = state._mapped_audio(readback, per_head, maps, n)
+    abstain = abstain or audio is None
+    m, risk = n, []
+    if not final and n and not abstain and policy == "sync_rollback_full":
+        words = units(audio, parts, state.low, state.high, merge_cosine=state.merge_cosine)
+        m, risk = _risk_suffix(state, words, candidates, end, acoustic_frames,
+                               probabilities, tau_commit, flush)
+    accepted = list(draft_ids[:m])
+    changes = [(source_start, old_end)] if source_start < old_end else []
+    pieces = [y[len(x):] if y.startswith(x) else y[len(x.rstrip("�")):]
+              for x, y in zip(parts, parts[1:])]
+    update = state.update_from_readback(
+        turn_index=turn_index, draft_token_ids=draft_ids, accepted_token_ids=accepted,
+        token_texts=pieces, decoded_parts=parts, readback=readback, per_head_readback=per_head,
+        column_maps=maps, candidates=candidates, reencoded_intervals=changes,
+        observer_abstain=abstain, global_segments=True)
+    state.activity, state.unfinished, state.onsets = vad, edge, peaks
+    total, gaps = state.suggested_tail(end, max_frames=min(size, 35),
+                                      flush_silence_frames=flush_frames) if end else (0, [])
+    reason = "uncovered_suffix"
+    if final or flush:
+        total = 0
+        reason = "final" if final else "flush"
+    elif not n:
+        # E0 is a model-empty turn. A rejected draft still needs a re-listen.
+        total, reason = 0, "E0"
+        if empty_policy == "E1" or (empty_policy == "E2" and 1-first_step_stop_prob >= tau_hes):
+            local = [(max(0, a-source_start), b-source_start, status)
+                     for a, b, status in state.intervals() if b > source_start]
+            total, reason = empty_extension(local, activity, set(onsets), half)
+        elif empty_policy == "E2":
+            reason = "below_hesitation_threshold"
+    elif abstain:
+        total, reason = 0, "observer_abstain"
+    elif m < n:
+        total = max(total, end-risk[0]["interval"][0])
+        reason = risk[0]["reason"]
+    a = 0 if policy == "semantic_only" or final or flush else acoustic_frames
+    a, e, r = budget(a, total, size)
+    return dict(raw_draft=list(draft_ids), accepted_prefix=accepted, truncated_suffix=list(draft_ids[m:]),
+                a_frames=a, e_frames=e, R_frames=r, keep_audio_frames=size-r,
+                selection=dict(a=a, e=e, total=r, suggested_total=total, interior_gap=gaps,
+                               reasons=[reason], empty_policy=empty_policy),
+                clause_pause_flushed=bool(flush and not final), semantic_status="UNKNOWN",
+                history_snapshot=prior, coverage_update=update, interior_gap=gaps,
+                coverage_state=dict(cells=state.snapshot(), committed_text=list(state.committed_text),
+                                    semantic_status="UNKNOWN"),
+                risk_evidence=risk, anticipation_used=False, first_step_stop_prob=first_step_stop_prob,
+                **commit_flags(stop_reason, draft_ids, accepted))

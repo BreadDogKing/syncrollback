@@ -93,10 +93,10 @@ def summarize_stage1_run(
             1 for row in non_final_rows if int(row.get("planned_retain_frames", 0)) > 0
         )
         / non_final_denominator,
-        "immediate_eos_wait_rate": sum(
-            1 for row in non_final_rows if row.get("immediate_eos_wait", False)
-        )
-        / non_final_denominator,
+        **{key + "_count": sum(bool(row.get(key)) for row in non_final_rows)
+           for key in ("immediate_eos_wait", "all_draft_truncated", "empty_committed_turn")},
+        **{key + "_rate": sum(bool(row.get(key)) for row in non_final_rows)/non_final_denominator
+           for key in ("immediate_eos_wait", "all_draft_truncated", "empty_committed_turn")},
         "pre_tail_safe_eos_rate": sum(
             1 for row in non_final_rows if row.get("pre_tail_safe_eos", False)
         )

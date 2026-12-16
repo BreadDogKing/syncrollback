@@ -587,7 +587,6 @@ class WhisperQwenSTModel(nn.Module):
             attn_matrix=observer.collect_draft_to_audio_attention(len(draft_ids))
         else:
             attn_matrix=None
-            first_step_stop_prob=torch.tensor(0.0)
         draft_text = self.tokenizer.decode(draft_ids, skip_special_tokens=True)
 
         return DraftTurnOutput(

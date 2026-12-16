@@ -9,7 +9,7 @@ HERE = Path(__file__).resolve().parent
 
 
 def verify():
-    summary = json.loads((HERE/"archive_summary_r2.json").read_text())
+    summary = json.loads((HERE/"archive_summary_r4.json").read_text())
     names = list(summary["heads"])
     ref = names.index("Legacy-K8")+1
     o = summary["overlap"]
@@ -39,6 +39,9 @@ def verify():
                 expected = [point, *np.quantile(y/samples[:,0], [.025,.975])]
                 np.testing.assert_allclose(expected, x[field], rtol=0, atol=1e-12)
     c = summary["coverage"]
+    coord = c["coordinate_only"]
+    assert (coord["total"], coord["complete"]["full"], coord["covered"]["triggered"]) == (2415, 3, 7)
+    assert {"L2_Ch0", "L3_Ch0"} <= c["levels"].keys() and 0 < c["extra_splits"] <= 120
     groups = dict(partial=50, mixed=43, complete=10, covered=13, unknown=4)
     for name, level in c["levels"].items():
         assert level["total"] == sum(level[k]["frames"] for k in groups)
@@ -46,7 +49,7 @@ def verify():
         assert level["mixed"]["reachable"] == 17 and level["complete"]["reachable"] == 3
         if name != "last":
             c2_full = c["levels"]["C2"]["partial"]["full"]
-            assert level["partial"]["full"] >= c2_full
+            assert level["partial"]["full"] >= c2_full and not level["partial"]["lost_vs_c2"]
         print(name, level["total"], level["covered"]["triggered"], level["complete"]["full"])
     assert c["levels"]["L0"]["covered"]["triggered"] == 13
     for item in c["empty"].values():

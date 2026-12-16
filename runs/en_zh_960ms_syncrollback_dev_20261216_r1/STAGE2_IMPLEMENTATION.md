@@ -17,3 +17,13 @@ Raw-KV 音频 span 记录源 50 Hz 帧区间、提交轮次和重编码版本。
 两位标注者的表单各含 40 条源句、参考译文、MFA 词界和所有 960 ms 切点，不含策略输出或评分键。表单和 40 段音频保存在受控区。当前人工回填为 0/80，D_dev 还不是冻结评测集。参数仍是校准候选，frozen_protocol.json 尚未生成。
 
 不得据此提交阶段三作业。Stage 3 需要先完成双语标签与分组、锁定参数和配额种子，并生成 frozen_protocol SHA。
+
+## 联合复核修订
+
+主路径采用 Legacy-K8、E0 和预登记分段。历史与当前声学轨迹按源帧拼接，重编码按相交区间衰减一次。重投影仅使用历史接受词片的原始归一化分布。当前轮词片可以补译仍可见的历史词段。长段跨中点证据保留至以后各轮。短静音包含在连续尾部，30 帧分句停顿冲刷。E1 需单一连续活动段至少 8 帧且有可信峰，E2 另需标定的犹豫阈值。
+
+完整臂先检查未提交的连续后缀。音频质量、头间 MAD、段内份额和峰位过门后，半词直接拦截，闭合近尾词还要求聚合单元最低生成概率低于安全阈值。高风险段无 anticipation 放行。仅被接受的词片可贡献持久覆盖。E0 的空轮指模型无草稿。草稿全截断仍可重听。
+
+[五轮合成收据](../../tests/synthetic_coverage_receipts.json)中前三轮分别保留 9、8、35 帧。第三轮有草稿而被全截，第四轮首步 EOS，均为空提交。最后一轮强制清零。单测通过真实 runner 和序列化回放两条入口逐轮比较完整状态、置信度、预算及前缀。受控原档另在不截断联合臂复核 120/120 轮和 13,248 个可见前缀帧位置，分段、历史缺口、置信度、预算及接受前缀零差异。旧档无生成概率，未用来验证不确定性截断。
+
+公开 CPU 测试见 tests/test_semantic_coverage_sync.py、tests/test_stage01_pipeline_e2e.py 及 tests/test_ddev_review.py。受控复算按顺序执行 coverage_replay.py --coordinate-only、coverage_replay.py、verify_state_parity.py、prepare_public.py 和 verify_archive_summary.py。旧 r2 的 L1 已撤回。设备与人工准入另行记录。

@@ -130,3 +130,172 @@ def test_time_map_is_preserved_when_recent_kv_spans_are_remapped():
     assert [x.source_frame_span for x in retained] == [(120, 128), (130, 138), (140, 148)]
     assert [x.source_version for x in retained] == [2, 3, 4]
     assert [x.audio_span[0] for x in retained] == sorted(x.audio_span[0] for x in retained)
+
+
+def test_late_readback_drift_decay_and_long_word_persistence():
+    state = CoverageState(gamma=.5)
+
+    def step(candidates, peak=None, changes=(), start=0):
+        ids = [] if peak is None else [7]
+        rows = np.zeros((len(ids), 48-start))
+        if ids:
+            rows[0, peak-start] = .9
+        state.update_from_readback(
+            turn_index=len(state.history), draft_token_ids=ids, accepted_token_ids=ids,
+            token_texts=["词"]*len(ids), readback=rows, per_head_readback=rows[None],
+            column_maps=[AudioColumnMap(0, 48-start, start, 48, 0, 0)],
+            candidates=candidates, reencoded_intervals=changes)
+
+    step([CandidateWordSpan(0, 7), CandidateWordSpan(9, 23)], 11)
+    assert state.cells[9].state == "UNKNOWN" and not state.cells[9].past_mid
+    step([])
+    assert state.cells[9].state == "UNKNOWN"
+    step([CandidateWordSpan(26, 33)], 3)
+    assert state.cells[0].state == "COVERED"
+    step([CandidateWordSpan(10, 24)], changes=[(10, 22)])
+    assert list(state.cells) == [0, 9, 26]
+    assert np.isclose(state.cells[9].confidence, .425)
+    step([], 21)
+    assert state.cells[9].past_mid and state.cells[9].state == "COVERED"
+    step([], start=26)
+    assert state.cells[9].past_mid and state.cells[9].state == "COVERED"
+    assert state.suggested_tail(34) == (8, [])
+    assert state.suggested_tail(63) == (0, [])
+
+
+def test_no_budget_inferred_split_and_global_mfa():
+    from stage01.archive_coverage import mfa_segments, online_segments
+
+    assert mfa_segments([[0, 320], [320*57, 320*99]], 96) == [(0, 1, False), (57, 96, True)]
+    assert online_segments([1.]*48, set(), [1.]*48, split_peak=31) == [(0, 48, True)]
+    assert online_segments([1.]*48, {21}, [1.]*48, split_peak=21) == [
+        (0, 21, False), (21, 48, True)]
+
+
+def test_empty_switch_and_closed_tail_safety_controls():
+    from proposed_modules.fast_doa_observer import coordinate_semantic_turn
+
+    def decide(prob=None, mass=.8, **kwargs):
+        n = int(prob is not None)
+        mat = np.zeros((n, 48))
+        mat[:, 45] = mass
+        return coordinate_semantic_turn(
+            CoverageState(), policy="sync_rollback_full", turn_index=0, source_start=0, old_end=0,
+            activity=[0.]*38+[1.]*9+[0.], unfinished=[0.]*48, onsets=[38], acoustic_frames=0,
+            draft_ids=[1]*n, probabilities=[prob]*n, parts=[""]+["译"]*n, readback=mat,
+            per_head=mat[None], maps=[AudioColumnMap(0, 48, 0, 48, 0, 0)],
+            stop_reason="eos", first_step_stop_prob=.8, **kwargs)
+    assert decide()["R_frames"] == 0
+    assert decide(empty_policy="E1")["R_frames"] == 10
+    assert decide(empty_policy="E2", tau_hes=.3)["R_frames"] == 0
+    assert decide(empty_policy="E2", tau_hes=.1)["R_frames"] == 10
+    assert decide(.9)["accepted_prefix"] == [1]
+    assert decide(.1, .01)["accepted_prefix"] == [1]
+    assert decide(.1, final=True)["R_frames"] == 0
+    assert decide(.1)["all_draft_truncated"] and decide(.1)["R_frames"] == 10
+
+
+def test_full_stream_matches_independent_saved_inputs_and_receipts():
+    import json
+    from pathlib import Path
+    from types import SimpleNamespace
+    from stage01.run_stage1_streaming import stream_single_utterance
+    from stage01.archive_coverage import replay_semantic_turns
+    from stage01.stage1_sharding import summarize_stage1_run
+
+    # Independent synthetic fixture. Rows are in source coordinates with a prior
+    # KV block followed by the carried tail plus 48 new frames.
+    fixtures = []
+    expected = [
+        ([1, 2], [.9, .99], [1], 9, 0, "OPEN_TAIL"),
+        ([1, 3], [.9, .12], [1], 0, 8, "UNCOVERED"),
+        ([3], [.12], [], 0, 35, "UNCOVERED"),
+        ([], [], [], 0, 0, "UNCOVERED"),
+        ([3], [.12], [3], 0, 0, "COVERED"),
+    ]
+    for i, (ids, probs, accepted, a, e, status) in enumerate(expected):
+        start = i*48 - (sum(expected[i-1][3:5]) if i else 0)
+        end = (i+1)*48
+        spans = [(0, start), (start, end)] if start else [(0, end)]
+        maps = [dict(column_start=x, column_end=y, source_start_frame=x, source_end_frame=y,
+                     turn_index=j, version=j) for j, (x, y) in enumerate(spans)]
+        mat = np.zeros((8, len(ids), end), dtype=np.float32)
+        if len(ids) == 2:
+            mat[:, 0, end-39] = .85
+        if ids:
+            mat[:, -1, end-2] = .9
+        length = end-start
+        fixtures.append(dict(
+            turn_index=i, source_start=start, old_end=i*48, activity=[0.]*(length-48)+[1.]*12+
+            [0.]*28+[1.]*8, unfinished=[0.]*(length-1)+[float(i == 0)], onsets=[length-8],
+            acoustic_frames=a, draft_ids=ids, probabilities=probs, parts=[""]+[
+                "".join("甲乙丙"[t-1] for t in ids[:k+1]) for k in range(len(ids))],
+            per_head=mat.tolist(), maps=maps, stop_reason="eos", first_step_stop_prob=.1, final=i==4))
+
+    class Model:
+        sample_rate, samples_per_frame, device = 16000, 320, torch.device("cpu")
+        tokenizer = SimpleNamespace(decode=lambda ids, **kw: "".join("甲乙丙"[t-1] for t in ids))
+        index = 0
+
+        def init_streaming_state(self, lang):
+            return {}
+
+        def encode_speech_with_raw_states(self, context_wav, cur_samples):
+            return (torch.zeros(1, cur_samples//320, 8),)*2
+
+        def predict_probs(self, raw):
+            f = fixtures[self.index]
+            onset = torch.zeros(1, raw.shape[1])
+            onset[0, -8] = .99
+            return onset, torch.tensor([f["unfinished"]]), torch.tensor([f["activity"]])
+
+        def draft_turn(self, state, adapted_speech_embeds, source_frame_start, **kw):
+            f = fixtures[self.index]
+            assert source_frame_start == f["source_start"]
+            n = adapted_speech_embeds.shape[1]
+            heads = torch.tensor(f["per_head"]).reshape(8, len(f["draft_ids"]), (self.index+1)*48)
+            return SimpleNamespace(
+                draft_token_ids=f["draft_ids"], draft_token_probs=f["probabilities"],
+                draft_to_audio_attn=heads.mean(0)[:, -n:], stop_reason=SimpleNamespace(value="eos"),
+                num_audio_frames_in_turn=n, per_head_readback=heads, draft_to_audio_readback=heads.mean(0),
+                audio_column_map=f["maps"], first_step_stop_prob=.1, observer_abstain=False)
+
+        def commit_turn(self, accepted_token_ids, keep_audio_frames, adapted_speech_embeds, **kw):
+            _, _, ids, a, e, _ = expected[self.index]
+            assert accepted_token_ids == ids and keep_audio_frames == adapted_speech_embeds.shape[1]-a-e
+            self.index += 1
+
+    model = Model()
+    policy = "sync_rollback_full"
+    _, live = stream_single_utterance(
+        model, np.zeros(5*15360, dtype=np.float32), policy=policy, tgt_lang="zh",
+        utt_id="synthetic", chunk_ms=960, probe=model, observer=object())
+    offline = list(replay_semantic_turns(json.loads(json.dumps(fixtures)), policy=policy))
+    receipts = []
+    for i, (row, replay, exp) in enumerate(zip(live, offline, expected, strict=True)):
+        ids, _, prefix, a, e, status = exp
+        for k, value in replay.items():
+            assert row["coverage_state"][k] == value, (i, k)
+            if k in row and k != "coverage_state":
+                assert row[k] == value
+        assert replay["accepted_prefix"] == prefix
+        assert (row["a_frames"], row["e_frames"], row["R_frames"]) == (a, e, a+e)
+        assert row["immediate_eos_wait"] == (i == 3)
+        assert row["empty_committed_turn"] == (i in (2, 3))
+        assert row["all_draft_truncated"] == (i == 2)
+        cells = replay["coverage_state"]["cells"]
+        assert cells[-1]["state"] == status
+        if i < 4:
+            assert not cells[-1]["contributions"]
+        receipts.append(dict(turn=i, raw=ids, accepted=prefix, a=a, e=e, R=a+e,
+                             risk=replay["risk_evidence"], cells=[
+                                 [c["start_frame"], c["end_frame"], c["state"], c["confidence"],
+                                  c["past_mid"]] for c in cells],
+                             **{k:row[k] for k in ("immediate_eos_wait", "all_draft_truncated",
+                                                   "empty_committed_turn")}))
+    stats = summarize_stage1_run([{"id":"synthetic"}], live, policy=policy,
+                                 tgt_lang="zh", chunk_ms=960, peak_mem_gb=0)
+    assert [stats[k+"_count"] for k in ("immediate_eos_wait","all_draft_truncated",
+                                       "empty_committed_turn")] == [1, 1, 2]
+    path = Path(__file__).with_name("synthetic_coverage_receipts.json")
+    assert receipts == json.loads(path.read_text())

@@ -21,5 +21,5 @@ for group in ["current","history"]:
             for k, p in enumerate(pred.values(), 1):
                 bucket[k] += p[i][0]
     output[group] = [table[t] for t in sorted(table)]
-output["coverage"] = json.loads((HERE/"coverage_r2.json").read_text())
-dump("archive_summary_r2.json", output)
+output["coverage"] = json.loads((HERE/"coverage_r4.json").read_text())
+dump("archive_summary_r4.json", output)

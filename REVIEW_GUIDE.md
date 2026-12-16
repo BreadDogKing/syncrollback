@@ -95,7 +95,7 @@
 
 ## 2026-12-16 第二批实现
 
-[在线语义覆盖实现状态](runs/en_zh_960ms_syncrollback_dev_20261216_r1/STAGE2_IMPLEMENTATION.md)描述三种策略入口、严格 Readback 行核验、首步停止概率、KV 源帧映射及 CoverageState 账本。未运行新 910B 任务。
+[在线语义覆盖实现状态](runs/en_zh_960ms_syncrollback_dev_20261216_r1/STAGE2_IMPLEMENTATION.md)描述三种策略入口、严格 Readback 行核验、首步停止概率、KV 源帧映射及 CoverageState 账本。首关证据见[五轮合成收据](tests/synthetic_coverage_receipts.json)及[两阶段盲审约定](runs/en_zh_960ms_syncrollback_dev_20261216_r1/DDEV_CANDIDATE.md)。
 
 [候选集隔离汇总](runs/en_zh_960ms_syncrollback_dev_20261216_r1/split_audit_candidate_public.json)覆盖短窗和第二版微调集、C2 训练/标定/锁定开发集、旧 35、128 talk、旧声学 60、混合选头 1,541、旧 AlignAtt 20、pilot_200 及 confirm50 保护并集，talk 交集全为零。40 条、40 个 talk 的盲态标注候选及两份标注表已经在受控区准备。实际人工回填为 0/80。它尚未成为冻结 D_dev。
 
@@ -107,6 +107,6 @@
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 TORCH_DEVICE_BACKEND_AUTOLOAD=0 python3 -B -m pytest -p no:cacheprovider -q tests/
 ~~~
 
-阶段二实现和 CPU 接口测试已通过。独立评审快照完整测试为 267 passed，1 个已知 torchvision 扩展警告。第一阶段人工双语复核和听审、D_dev 双人标签、难度分组和 frozen_protocol SHA 尚未完成。未提交 910B 阶段三作业。pilot_200 继续暂停，confirm50 继续封存。
+阶段二实现和 CPU 接口测试已通过。独立评审快照完整测试为 274 passed，1 个已知 torchvision 扩展警告。第一阶段人工双语复核和听审、D_dev 双人标签、难度分组和 frozen_protocol SHA 尚未完成。未提交 910B 阶段三作业。pilot_200 继续暂停，confirm50 继续封存。
 
 评审应重点核对 Readback 行映射和弃权路径、连续尾部覆盖更新、候选 split 排除清单、人工标签与协议冻结条件。真实设备上的新 observer/Raw-KV 路径和六臂质量延迟结果仍未验证。

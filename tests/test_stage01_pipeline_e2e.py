@@ -709,12 +709,16 @@ def test_readonly_alignment_rows_with_real_qwen3_cache():
 
 
 class _SemanticStreamingModel(_FakeStreamingModel):
+    def __init__(self):
+        super().__init__()
+        self.tokenizer = SimpleNamespace(decode=lambda ids, **kwargs: "译文"[:len(ids)])
+
     def draft_turn(self, state, adapted_speech_embeds, *, source_frame_start=None, **kwargs):
         n = int(adapted_speech_embeds.shape[1])
         rows = torch.zeros((2,n),dtype=torch.float32)
         if n:
             rows[0,min(4,n-1)] = 1.0
-            rows[1,max(0,n-4):] = 1.0
+            rows[1,max(0,n-4):] = 1.0/min(4, n)
         maps = [dict(column_start=0,column_end=n,
                      source_start_frame=source_frame_start,
                      source_end_frame=None if source_frame_start is None else source_frame_start+n,
@@ -807,3 +811,15 @@ def test_draft_turn_exposes_prefill_stop_prob_without_an_extra_forward():
     assert result.draft_to_audio_readback.shape[0] == len(result.draft_token_ids)
     assert result.audio_column_map[0]["source_start_frame"] == 100
     assert result.audio_column_map[0]["source_end_frame"] == 104
+
+
+def test_no_observer_preserves_first_stop_probability():
+    from proposed_modules.fast_doa_observer import FastDOAObserver
+    model = _build_tiny_backbone()
+    state = model.init_streaming_state("zh")
+    speech = torch.zeros((1, 4, 64))
+    observed = model.draft_turn(state, speech, observer=FastDOAObserver([(0, 0)]),
+                                max_new_tokens=2, source_frame_start=0)
+    plain = model.draft_turn(state, speech, max_new_tokens=2)
+    assert plain.first_step_stop_prob > 0
+    assert plain.first_step_stop_prob == pytest.approx(observed.first_step_stop_prob)

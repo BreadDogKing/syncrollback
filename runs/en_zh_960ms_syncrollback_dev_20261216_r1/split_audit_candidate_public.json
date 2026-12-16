@@ -7,6 +7,10 @@
     "long": 20
   },
   "overlap_counts": {
+    "confirm50_and_protected_union": 0,
+    "mixed_window_overlap_talks": 0,
+    "c2_actual_train": 0,
+    "c2_actual_dev": 0,
     "short_window_finetune": 0,
     "sft_v2_finetune": 0,
     "probe_train": 0,
@@ -17,9 +21,7 @@
     "old_60": 0,
     "mixed_1541": 0,
     "old_20": 0,
-    "pilot_200": 0,
-    "confirm50_and_protected_union": 0,
-    "mixed_window_overlap_talks": 0
+    "pilot_200": 0
   },
   "overlap_all": 0,
   "confirm50_sealed": true,
@@ -29,5 +31,16 @@
     40
   ],
   "independent_labels_returned": 0,
-  "six_arm_admission": false
+  "six_arm_admission": false,
+  "c2_pool_talks": [
+    1846,
+    205
+  ],
+  "talk_folds": [
+    8,
+    8,
+    8,
+    8,
+    8
+  ]
 }

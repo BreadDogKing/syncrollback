@@ -725,6 +725,7 @@
   "coverage": {
     "edge_flips": 0,
     "max_delta": 0.018832027912139893,
+    "extra_splits": 69,
     "levels": {
       "C2": {
         "total": 850,
@@ -910,80 +911,19 @@
         }
       },
       "L1": {
-        "total": 1478,
+        "total": 2524,
         "fixed_range": [
           [
-            28,
-            30
+            56,
+            57
           ],
           [
-            28,
-            29
+            47,
+            48
           ],
           [
-            0,
-            1
-          ],
-          [
-            0,
-            0
-          ]
-        ],
-        "partial": {
-          "n": 50,
-          "frames": 786,
-          "triggered": 48,
-          "full": 44,
-          "reachable": 50,
-          "lost_vs_c2": 0
-        },
-        "mixed": {
-          "n": 43,
-          "frames": 467,
-          "triggered": 36,
-          "full": 7,
-          "reachable": 17,
-          "lost_vs_c2": 0
-        },
-        "complete": {
-          "n": 10,
-          "frames": 69,
-          "triggered": 4,
-          "full": 1,
-          "reachable": 3,
-          "lost_vs_c2": 0
-        },
-        "covered": {
-          "n": 13,
-          "frames": 129,
-          "triggered": 8,
-          "full": 0,
-          "reachable": 0,
-          "lost_vs_c2": 0
-        },
-        "unknown": {
-          "n": 4,
-          "frames": 27,
-          "triggered": 3,
-          "full": 0,
-          "reachable": 0,
-          "lost_vs_c2": 0
-        }
-      },
-      "L2": {
-        "total": 2510,
-        "fixed_range": [
-          [
-            54,
-            56
-          ],
-          [
-            46,
-            47
-          ],
-          [
-            6,
-            8
+            8,
+            9
           ],
           [
             1,
@@ -992,7 +932,68 @@
         ],
         "partial": {
           "n": 50,
-          "frames": 1323,
+          "frames": 1238,
+          "triggered": 50,
+          "full": 49,
+          "reachable": 50,
+          "lost_vs_c2": 0
+        },
+        "mixed": {
+          "n": 43,
+          "frames": 717,
+          "triggered": 37,
+          "full": 17,
+          "reachable": 17,
+          "lost_vs_c2": 0
+        },
+        "complete": {
+          "n": 10,
+          "frames": 219,
+          "triggered": 7,
+          "full": 3,
+          "reachable": 3,
+          "lost_vs_c2": 0
+        },
+        "covered": {
+          "n": 13,
+          "frames": 228,
+          "triggered": 7,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        },
+        "unknown": {
+          "n": 4,
+          "frames": 122,
+          "triggered": 4,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        }
+      },
+      "L2": {
+        "total": 2594,
+        "fixed_range": [
+          [
+            56,
+            59
+          ],
+          [
+            47,
+            48
+          ],
+          [
+            8,
+            10
+          ],
+          [
+            1,
+            1
+          ]
+        ],
+        "partial": {
+          "n": 50,
+          "frames": 1351,
           "triggered": 50,
           "full": 45,
           "reachable": 50,
@@ -1000,7 +1001,7 @@
         },
         "mixed": {
           "n": 43,
-          "frames": 747,
+          "frames": 767,
           "triggered": 37,
           "full": 16,
           "reachable": 17,
@@ -1008,8 +1009,8 @@
         },
         "complete": {
           "n": 10,
-          "frames": 209,
-          "triggered": 6,
+          "frames": 245,
+          "triggered": 7,
           "full": 3,
           "reachable": 3,
           "lost_vs_c2": 0
@@ -1032,19 +1033,19 @@
         }
       },
       "L3": {
-        "total": 2510,
+        "total": 2594,
         "fixed_range": [
           [
-            54,
-            56
+            56,
+            59
           ],
           [
-            46,
-            47
+            47,
+            48
           ],
           [
-            6,
-            8
+            8,
+            10
           ],
           [
             1,
@@ -1053,7 +1054,7 @@
         ],
         "partial": {
           "n": 50,
-          "frames": 1323,
+          "frames": 1351,
           "triggered": 50,
           "full": 45,
           "reachable": 50,
@@ -1061,7 +1062,7 @@
         },
         "mixed": {
           "n": 43,
-          "frames": 747,
+          "frames": 767,
           "triggered": 37,
           "full": 16,
           "reachable": 17,
@@ -1069,8 +1070,8 @@
         },
         "complete": {
           "n": 10,
-          "frames": 209,
-          "triggered": 6,
+          "frames": 245,
+          "triggered": 7,
           "full": 3,
           "reachable": 3,
           "lost_vs_c2": 0
@@ -1093,28 +1094,28 @@
         }
       },
       "L3_E1": {
-        "total": 2978,
+        "total": 3062,
         "fixed_range": [
           [
-            59,
-            60
+            60,
+            62
           ],
           [
             48,
             48
           ],
           [
-            10,
-            11
+            11,
+            12
           ],
           [
             1,
-            1
+            2
           ]
         ],
         "partial": {
           "n": 50,
-          "frames": 1327,
+          "frames": 1355,
           "triggered": 50,
           "full": 46,
           "reachable": 50,
@@ -1122,7 +1123,7 @@
         },
         "mixed": {
           "n": 43,
-          "frames": 1146,
+          "frames": 1166,
           "triggered": 43,
           "full": 16,
           "reachable": 17,
@@ -1130,8 +1131,8 @@
         },
         "complete": {
           "n": 10,
-          "frames": 274,
-          "triggered": 8,
+          "frames": 310,
+          "triggered": 9,
           "full": 3,
           "reachable": 3,
           "lost_vs_c2": 0
@@ -1147,6 +1148,128 @@
         "unknown": {
           "n": 4,
           "frames": 140,
+          "triggered": 4,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        }
+      },
+      "L2_Ch0": {
+        "total": 2042,
+        "fixed_range": [
+          [
+            40,
+            41
+          ],
+          [
+            38,
+            39
+          ],
+          [
+            2,
+            3
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        "partial": {
+          "n": 50,
+          "frames": 897,
+          "triggered": 50,
+          "full": 44,
+          "reachable": 50,
+          "lost_vs_c2": 0
+        },
+        "mixed": {
+          "n": 43,
+          "frames": 715,
+          "triggered": 37,
+          "full": 14,
+          "reachable": 17,
+          "lost_vs_c2": 0
+        },
+        "complete": {
+          "n": 10,
+          "frames": 245,
+          "triggered": 7,
+          "full": 3,
+          "reachable": 3,
+          "lost_vs_c2": 0
+        },
+        "covered": {
+          "n": 13,
+          "frames": 91,
+          "triggered": 4,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        },
+        "unknown": {
+          "n": 4,
+          "frames": 94,
+          "triggered": 4,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        }
+      },
+      "L3_Ch0": {
+        "total": 2061,
+        "fixed_range": [
+          [
+            40,
+            41
+          ],
+          [
+            38,
+            39
+          ],
+          [
+            2,
+            3
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        "partial": {
+          "n": 50,
+          "frames": 916,
+          "triggered": 50,
+          "full": 44,
+          "reachable": 50,
+          "lost_vs_c2": 0
+        },
+        "mixed": {
+          "n": 43,
+          "frames": 715,
+          "triggered": 37,
+          "full": 14,
+          "reachable": 17,
+          "lost_vs_c2": 0
+        },
+        "complete": {
+          "n": 10,
+          "frames": 245,
+          "triggered": 7,
+          "full": 3,
+          "reachable": 3,
+          "lost_vs_c2": 0
+        },
+        "covered": {
+          "n": 13,
+          "frames": 91,
+          "triggered": 4,
+          "full": 0,
+          "reachable": 0,
+          "lost_vs_c2": 0
+        },
+        "unknown": {
+          "n": 4,
+          "frames": 94,
           "triggered": 4,
           "full": 0,
           "reachable": 0,
@@ -1276,6 +1399,67 @@
           "reachable": 0,
           "lost_vs_c2": 0
         }
+      }
+    },
+    "coordinate_only": {
+      "total": 2415,
+      "fixed_range": [
+        [
+          52,
+          55
+        ],
+        [
+          45,
+          46
+        ],
+        [
+          6,
+          8
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "partial": {
+        "n": 50,
+        "frames": 1160,
+        "triggered": 50,
+        "full": 49,
+        "reachable": 50,
+        "lost_vs_c2": 0
+      },
+      "mixed": {
+        "n": 43,
+        "frames": 698,
+        "triggered": 37,
+        "full": 17,
+        "reachable": 17,
+        "lost_vs_c2": 0
+      },
+      "complete": {
+        "n": 10,
+        "frames": 219,
+        "triggered": 7,
+        "full": 3,
+        "reachable": 3,
+        "lost_vs_c2": 0
+      },
+      "covered": {
+        "n": 13,
+        "frames": 228,
+        "triggered": 7,
+        "full": 0,
+        "reachable": 0,
+        "lost_vs_c2": 0
+      },
+      "unknown": {
+        "n": 4,
+        "frames": 110,
+        "triggered": 4,
+        "full": 0,
+        "reachable": 0,
+        "lost_vs_c2": 0
       }
     }
   }
