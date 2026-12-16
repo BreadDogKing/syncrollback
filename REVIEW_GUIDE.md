@@ -18,7 +18,7 @@
 
 ## 2026-12-16 生成前留尾对照
 
-[声学消融报告](runs/en_zh_960ms_predecode_retain_20261216_r1/REPORT.md)与[唯一主表及句末互斥三分类账本](runs/en_zh_960ms_predecode_retain_20261216_r1/PREDECODE_TABLES_r2.md)覆盖 180 条解码。在 `short_window_step500` 与 60 句英中开发样本上，生成前截短送入 LLM 的音频嵌入未见稳定按时翻译收益，且增加了短输入停笔与困难组等待延迟。Whisper 仍编码了截至切点的完整可见波形。短输入、已提交历史和等待行为共同变化，无法据此分离单一原因。两份 798 对已验收，[独立一致率与计分说明](runs/en_zh_960ms_predecode_retain_20261216/HUMAN_REVIEW.md)单列。47 条分歧待共同确认，纯声学实验停止。
+[声学消融报告](runs/en_zh_960ms_predecode_retain_20261216_r1/REPORT.md)与[唯一主表及句末互斥三分类账本](runs/en_zh_960ms_predecode_retain_20261216_r1/PREDECODE_TABLES_r2.md)覆盖 180 条解码。在 `short_window_step500` 与 60 句英中开发样本上，生成前截短送入 LLM 的音频嵌入未见稳定按时翻译收益，且增加了短输入停笔与困难组等待延迟。Whisper 仍编码了截至切点的完整可见波形。短输入、已提交历史和等待行为共同变化，无法据此分离单一原因。两份 798 对已验收，[独立一致率与计分说明](runs/en_zh_960ms_predecode_retain_20261216/HUMAN_REVIEW.md)单列。47 条分歧已共同确认并[重算配对结果](runs/en_zh_960ms_predecode_retain_20261216/JOINT_REVIEW_RESULTS.md)。
 
 实现范围是 `stage01/run_stage1_streaming.py`、`stage01/c2_translation.py` 与对应流水线回归测试。协议、实现核对和 910B 验证见[实施说明](runs/en_zh_960ms_predecode_retain_20261216/IMPLEMENTATION.md)及[解码协议](runs/en_zh_960ms_predecode_retain_20261216/PROTOCOL.md)。本快照未包含逐句记录、源音频、权重、盲态卡片或策略键。
 
@@ -99,7 +99,7 @@
 
 [在线语义覆盖实现状态](runs/en_zh_960ms_syncrollback_dev_20261216_r1/STAGE2_IMPLEMENTATION.md)描述三种策略入口、严格 Readback 行核验、首步停止概率、KV 源帧映射及 CoverageState 账本。[关卡一和 910B 冒烟收据](runs/en_zh_960ms_syncrollback_dev_20261216_r1/GATE1_AND_910B_SMOKE.md)记录分步重算 L1、可信 Ch0 拆段对照、离线/在线 120 轮一致性、CPU 全套测试及 Ascend 910B3 三条样本技术冒烟。冒烟不是质量评估或六臂实验。五轮合成收据及两阶段盲审约定见[合成收据](tests/synthetic_coverage_receipts.json)和[D_dev 标注协议](runs/en_zh_960ms_syncrollback_dev_20261216_r1/DDEV_CANDIDATE.md)。
 
-[候选集隔离汇总](runs/en_zh_960ms_syncrollback_dev_20261216_r1/split_audit_candidate_public.json)覆盖短窗和第二版微调集、C2 训练/标定/锁定开发集、旧 35、128 talk、旧声学 60、混合选头 1,541、旧 AlignAtt 20、pilot_200 及 confirm50 保护并集，talk 交集全为零。双方共同确认与校准尚未完成。
+[候选集隔离汇总](runs/en_zh_960ms_syncrollback_dev_20261216_r1/split_audit_candidate_public.json)覆盖短窗和第二版微调集、C2 训练/标定/锁定开发集、旧 35、128 talk、旧声学 60、混合选头 1,541、旧 AlignAtt 20、pilot_200 及 confirm50 保护并集，talk 交集全为零。源侧共同意见已归档。真实锚点校准与协议冻结待完成。
 
 ## 验证与下一步
 
@@ -109,6 +109,6 @@
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 TORCH_DEVICE_BACKEND_AUTOLOAD=0 python3 -B -m pytest -p no:cacheprovider -q tests/
 ~~~
 
-阶段二实现和 CPU 接口测试已通过。本轮独立评审快照完整测试为 283 passed，1 个已知 torchvision 扩展警告。三条 910B 技术冒烟已通过，不含质量结论。两份双语回填均已接收，待共同确认分歧。六臂尚未启动。
+阶段二实现和 CPU 接口测试已通过。本轮独立评审快照完整测试为 283 passed，1 个已知 torchvision 扩展警告。三条 910B 技术冒烟已通过，不含质量结论。两份双语回填及共同裁决已归档。六臂尚未启动。
 
 评审应重点核对 Readback 行映射和弃权路径、连续尾部覆盖更新、候选 split 排除清单、人工标签与协议冻结条件。设备实现已通过小样本技术核对，真实数据上的截断收益、质量、延迟和六臂结果仍未验证。

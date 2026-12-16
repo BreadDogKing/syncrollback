@@ -38,4 +38,4 @@ A one-device technical smoke on Ascend 910B3 completed 3 disjoint development ut
 
 ## Current admission
 
-The smoke predates the mixed-cut patch. The [source intake](SOURCE_REVIEW_STATUS.md) and [development protocol](DDEV_CANDIDATE.md) supersede the original return counts. Joint adjudication and actual calibration remain pending. No six-arm result is available. The pilot remains paused and the confirmation set stays sealed.
+The smoke predates the mixed-cut patch. The [source intake](SOURCE_REVIEW_STATUS.md) records the completed joint adjudication. Real-anchor calibration and protocol freeze remain pending under the [development protocol](DDEV_CANDIDATE.md). The six-arm study is awaiting admission.

@@ -14,6 +14,6 @@
 
 两位审读者已各自完成 798 项表单。按源词和完整逐轮历史去重后有 1,044 项，其中 1,002 项双方均可判。按时正确一致率为 97.70%（κ=0.953），句末正确/错译/漏译一致率为 96.11%（κ=0.832）。共有 39 项共同可判评分不同，另有 8 项可判性不同。详细结果见[盲审汇总](../en_zh_960ms_predecode_retain_20261216/HUMAN_REVIEW.md)，逐项记录保留在受控区。
 
-表格和审计分母以 [`PREDECODE_TABLES_r2.md`](PREDECODE_TABLES_r2.md) 为准。两份 798 项独立回填已核验，PR 5 作为开发集消融，待双方共同确认仲裁并重算后归档，不再新增纯声学单模块训练或解码。
+全量 AI 初评和审计分母以 [`PREDECODE_TABLES_r2.md`](PREDECODE_TABLES_r2.md) 为准。两份 798 对独立回填的分歧已共同确认并归档，定向抽样结果见[共同评审配对表](../en_zh_960ms_predecode_retain_20261216/JOINT_REVIEW_RESULTS.md)。PR 5 作为英中开发集消融结项。
 
 [原实施说明](../en_zh_960ms_predecode_retain_20261216/IMPLEMENTATION.md) · [冻结解码协议](../en_zh_960ms_predecode_retain_20261216/PROTOCOL.md) · [盲审说明](BLIND_REVIEW_PROTOCOL.md) · [目录索引](../en_zh_960ms_predecode_retain_20261216/INDEX.md)
