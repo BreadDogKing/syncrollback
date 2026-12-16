@@ -36,8 +36,6 @@ A one-device technical smoke on Ascend 910B3 completed 3 disjoint development ut
 - The first attempt failed the 1e-4 attention tolerance at 1.21439e-4. We disabled autocast for the observer score and softmax. The second failed to serialize a NumPy boolean in the audit. Native boolean conversion fixed this. The third passed the same checks on the same inputs. The observer timing uses a fixed order, plain draft first. These small-sample timings include warm-up effects.
 - The result verifies this 910B path on three examples. It does not verify quality, risk thresholds, real-case truncation rates, or six-arm development outcomes.
 
-## Human and six-arm admission
+## Current admission
 
-Both original source-side forms were returned. Audio audit isolated two mismatched windows. The remaining 38 cases are pending adjudication, and each reviewer has two replacement cases pending. The separate PR5 798-item forms remain unreturned at 0/798 each. The source set is not yet complete because each reviewer still needs to return two replacement cases. Source review does not assess policy outcomes. Actual missed-translation or truncation review requires a second post-decode blinded packet with only the audio visible at that cut and the actual committed Chinese history.
-
-Do not generate frozen_protocol.json from the engineering threshold used in these synthetic cases. First lock the source labels and resolve disagreements. Then use talk-held-out calibration or a separately locked calibration subset, record all inputs and parameter hashes, and verify the protocol SHA before any six-arm decode. Keep pilot_200 paused and confirm50 sealed.
+The smoke predates the mixed-cut patch. The [source intake](SOURCE_REVIEW_STATUS.md) and [development protocol](DDEV_CANDIDATE.md) supersede the original return counts. Joint adjudication and actual calibration remain pending. No six-arm result is available. The pilot remains paused and the confirmation set stays sealed.

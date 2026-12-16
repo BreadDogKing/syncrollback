@@ -1,33 +1,20 @@
-# D_dev source review intake status
+# 英中源侧独立标注与接收状态
 
-2026-12-16 · En to Zh · preliminary, before adjudication
+两个错位窗口已隔离。38 场保留样本有 310 个非末轮切点，两场替换分别有 5、10 个。逐条核对 16 kHz 原录音截取、匿名 WAV 的 PCM 摘要、清单采样数、两套表单的词号和时间。每条非末轮数为 `(n_samples - 1) // 15360`。40 场共 921 词、325 个非末轮切点。此前的 326 为汇总错误，未改变录音或分割。
 
-Two independent source-side human returns passed schema and immutable timing checks. Audio-window review removed two cases from the candidate. The original forms, clips, and notes remain preserved in the controlled workspace.
+两套源表、两套补表和两套 798 对回填的六个 SHA-256 均在受控区与存档核对。负责人确认两位分别逐项作出人工判断。第一位报告逐条听原 40 条 WAV 并对争议切点分片复听，未单独申报 AI 参与范围。第二位报告用本地 AI 辅助前缀识别、波形和词界核对。补表已核验，无法从回填独立推断每段复听次数、两位全部工具版本或每个 A/B 评分是否听音。格式重排副本不计为额外评审。
 
-Two replacement talks were selected from the same source pool. Their windows do not overlap adjacent segment rows. They preserve the 20 short / 20 long duration split. Talk-level intersections remain zero against the training, development, probe, prior-experiment, pilot, and protected-set manifests. Each reviewer has two new anonymous cases to complete.
+源表仅含原声、源文、参考和对齐提示，无策略轨迹。A/B 盲表保留完整提交时序，隐藏策略、底座与旧评分。独立评分存档后才向原两位开放对方理由与 AI 建议。初次一致率保持独立，讨论结果另存。参考中一处天文名称笔误保留原文，词级按英文实体核对。
 
-For the remaining 38 original source cases, preliminary agreement before adjudication is:
+|独立判断|一致数|Cohen κ|
+|---|---:|---:|
+|共同目标|791/921|0.708|
+|自然省略|803/921|0.705|
+|需右文|837/920|0.467|
+|最早观察轮|880/920|0.953|
+|半词列表|319/325|0.981|
+|闭合待消歧列表|295/325|0.540|
 
-| Label | Word items | Agreement | Cohen kappa |
-|---|---:|---:|---:|
-| Common scorable target | 879 | 85.8% | 0.707 |
-| Natural omission | 879 | 87.4% | 0.712 |
-| Needs later disambiguation | 879 | 91.1% | 0.446 |
-| Earliest observable turn | 879 | 95.7% | 0.953 |
-| Physical partial word | 9,143 word-cut pairs | 99.92% | 0.986 |
-| Weak function word | 9,143 word-cut pairs | 99.30% | 0.883 |
+上表排除未知。若未知也作为一类，观察轮为 881/921。两人同时选择的 488 个目标中，23 个观察轮有异。共 241 个词、160 个切点存在字段差异。52 个词与切点组合来自两人待消歧标注的并集，覆盖 49 个切点、25 场，其中 47 个切点同时有半词。35 帧内可达的原始词首有 26 项，双人待消歧交集可达 16 项。合译代表词与必要音频起点仍待共同确认。所有源侧统计仅描述机会。已译完负例和实际误截须在第二阶段按提交历史判断。
 
-The full partial-word ordinal list matches for 304/310 cuts. The empty window/category flags agree on all 38 retained talks. For 291 cuts where both raters gave a numeric tail-pause estimate, 285 were exactly equal and 290 were within 80 ms. Unknown pause ratings are excluded from that distance calculation.
-
-There are 228 source-word rows with at least one differing label, comprising 352 field-level disagreements. There are 153 cut rows with at least one differing label, comprising 209 field-level disagreements. Main difference counts include natural omission (111 word items), disambiguation (78), and target scorable status (125). A controlled worksheet is prepared for each disagreement. The independent ratings remain unchanged until adjudication.
-
-One reference translation contains an error in an astronomy proper noun. It is flagged as a reference-data exception. Source-side labels follow the English recording and do not silently rewrite the reference.
-
-## Admission state
-
-- 38 audio-valid original talks have independent returns awaiting adjudication.
-- Two replacement source forms per reviewer are pending.
-- The repaired 40-talk manifest passes all talk-level exclusion checks.
-- Difficulty grouping, fold-only threshold fitting, and the frozen protocol file are not complete.
-- The PR5 798-item bilingual reviews remain at 0/798 for each reviewer.
-- Six-arm decoding remains closed. pilot_200 remains paused, and confirm50 remains sealed.
+运行 `python3 verify_ddev_public_summary.py` 可复算[匿名清单](split_audit_candidate_public.json)的计数关系。逐项材料与录音不公开。协议未冻结，六臂未启动。

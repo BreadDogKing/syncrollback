@@ -12,8 +12,8 @@
 
 ## 人工评审状态
 
-保留同一次合并抽样。两份 798 项表单可按历史和源词一一配对。31 项最终文本相同而提交时序不同，另有 24 项两侧历史完全相同，保留后者作为控制或异常检查。人工已返回 0 项，独立听审 0 项。Cohen κ 和一致率未定义。不得将策略隐藏的 AI 初评当成人工复核。两份 798 项独立回填核验后直接归档，不再新增纯声学单模块训练或解码。
+两位审读者已各自完成 798 项表单。按源词和完整逐轮历史去重后有 1,044 项，其中 1,002 项双方均可判。按时正确一致率为 97.70%（κ=0.953），句末正确/错译/漏译一致率为 96.11%（κ=0.832）。共有 39 项共同可判评分不同，另有 8 项可判性不同。详细结果见[盲审汇总](../en_zh_960ms_predecode_retain_20261216/HUMAN_REVIEW.md)，逐项记录保留在受控区。
 
-在受控区用 PYTHONPATH=. 执行校验入口 verify_closeout.py 和 closeout_tables.py。回填后用 verify_outcomes.py 接收两位审读者的独立文件，按源词和两侧历史代码对齐原始 A/B 顺序。未判定与未回填分开计数。只向审读者提供各自的盲表和匿名音频。未向外发送任何逐句材料。
+表格和审计分母以 [`PREDECODE_TABLES_r2.md`](PREDECODE_TABLES_r2.md) 为准。两份 798 项独立回填已核验，PR 5 作为开发集消融，待双方共同确认仲裁并重算后归档，不再新增纯声学单模块训练或解码。
 
-[原实施说明](../en_zh_960ms_predecode_retain_20261216/IMPLEMENTATION.md) · [冻结解码协议](../en_zh_960ms_predecode_retain_20261216/PROTOCOL.md) · [盲审说明](BLIND_REVIEW_PROTOCOL.md)
+[原实施说明](../en_zh_960ms_predecode_retain_20261216/IMPLEMENTATION.md) · [冻结解码协议](../en_zh_960ms_predecode_retain_20261216/PROTOCOL.md) · [盲审说明](BLIND_REVIEW_PROTOCOL.md) · [目录索引](../en_zh_960ms_predecode_retain_20261216/INDEX.md)

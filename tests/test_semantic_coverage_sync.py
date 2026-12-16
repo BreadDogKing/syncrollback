@@ -195,6 +195,47 @@ def test_empty_switch_and_closed_tail_safety_controls():
     assert decide(.1)["all_draft_truncated"] and decide(.1)["R_frames"] == 10
 
 
+def test_mixed_cut_checks_closed_uncertain_word_left_of_half_word_suffix():
+    from proposed_modules.fast_doa_observer import coordinate_semantic_turn
+
+    def decide(closed_probability, *, split_at_ch0, draft_half_word):
+        activity = [0.0] * 38 + [1.0] * 10
+        unfinished = [0.0] * 46 + [0.6, 0.7]
+        onsets = [46] if split_at_ch0 else []
+        draft_ids = [1, 2] if draft_half_word else [1]
+        rows = np.zeros((len(draft_ids), 48), dtype=np.float32)
+        rows[0, 44] = 1.0  # trolley is acoustically complete before the half-word tail
+        if draft_half_word:
+            rows[1, 47] = 1.0  # the draft suffix also reaches the unfinished p-
+        return coordinate_semantic_turn(
+            CoverageState(), policy="sync_rollback_full", turn_index=0,
+            source_start=0, old_end=0, activity=activity, unfinished=unfinished,
+            onsets=onsets, acoustic_frames=2, draft_ids=draft_ids,
+            probabilities=[closed_probability, *([0.99] if draft_half_word else [])],
+            parts=["", "手推车"] + (["手推车问"] if draft_half_word else []),
+            readback=rows,
+            per_head=rows[None, :, :],
+            maps=[AudioColumnMap(0, 48, 0, 48, 0, 0)],
+            stop_reason="eos", first_step_stop_prob=0.1,
+        )
+
+    for split_at_ch0 in (False, True):
+        for draft_half_word in (False, True):
+            low = decide(.1, split_at_ch0=split_at_ch0, draft_half_word=draft_half_word)
+            high = decide(.9, split_at_ch0=split_at_ch0, draft_half_word=draft_half_word)
+            assert low["accepted_prefix"] == []
+            assert low["all_draft_truncated"]
+            assert low["R_frames"] >= 10  # retain the closed word and the two-frame half-word
+            assert low["R_frames"] <= 35
+            assert any(row["reason"] == "closed_uncertain" and row["interval"] == [38, 46]
+                       for row in low["risk_evidence"])
+            assert high["accepted_prefix"] == [1]
+            assert high["truncated_suffix"] == ([2] if draft_half_word else [])
+            if draft_half_word:
+                assert any(row["reason"] == "OPEN_TAIL" and row["interval"] == [46, 48]
+                           for row in high["risk_evidence"])
+
+
 def test_full_stream_matches_independent_saved_inputs_and_receipts():
     import json
     from pathlib import Path
@@ -313,3 +354,21 @@ def test_observer_preserves_fp32_inside_mixed_precision():
     got = observer._step_head_attns[0, 0][0]
     assert got.dtype == torch.float32
     torch.testing.assert_close(got.double(), ref, atol=1e-6, rtol=0)
+
+
+def test_penultimate_is_diagnostic_and_unreachable_word_cannot_trigger_truncation():
+    from proposed_modules.fast_doa_observer import coordinate_semantic_turn
+
+    def decide(start, acoustic):
+        mat = np.zeros((1, 48))
+        mat[0, 38] = 1.
+        return coordinate_semantic_turn(
+            CoverageState(), policy="sync_rollback_full", turn_index=0,
+            source_start=0, old_end=0, activity=[0.]*start+[1.]*(48-start),
+            unfinished=[0.]*47+[float(bool(acoustic))], onsets=[45], acoustic_frames=acoustic,
+            draft_ids=[1], probabilities=[.1], parts=["", "甲"], readback=mat, per_head=mat[None],
+            maps=[AudioColumnMap(0,48,0,48,0,0)], stop_reason="eos", first_step_stop_prob=.1)
+    assert decide(30, 0)["accepted_prefix"] == [1]
+    assert decide(30, 0)["penultimate_closed_risk"]
+    assert decide(12, 3)["accepted_prefix"] == [1]
+    assert decide(13, 3)["all_draft_truncated"] and decide(13, 3)["R_frames"] == 35

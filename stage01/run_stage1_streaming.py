@@ -24,6 +24,7 @@ Outputs inside `--output-dir`:
 from __future__ import annotations
 
 import argparse
+from hashlib import sha256
 import json
 import logging
 import sys
@@ -61,6 +62,7 @@ from proposed_modules.word_completeness_probe import (  # noqa: E402
 from stage01.stage1_sharding import partition_records, summarize_stage1_run  # noqa: E402
 from stage01.train_probe import load_wav_segment  # noqa: E402
 from stage01.causal_boundaries import CAP, CHUNK, FRAME, acoustic_plan, reference_cut
+from stage01.ddev_review import resolve_ddev_run_config
 
 logger = logging.getLogger(__name__)
 
@@ -155,7 +157,7 @@ def stream_single_utterance(
     if fixed_quotas is not None:
         if (policy not in {"fixed_holdback", "repeated_input", "pre_decode_fixed"}
                 or len(fixed_quotas) != max(0, (total_samples - 1) // chunk_samples)
-                or any(not 0 <= n <= max_retain_frames for n in fixed_quotas)):
+                or any(type(n) is not int or not 0 <= n <= max_retain_frames for n in fixed_quotas)):
             raise ValueError("Invalid predetermined fixed quotas")
     pre_decode = policy in {"pre_decode_c2", "pre_decode_fixed", "pre_decode_mfa"}
     online = policy in {"probe_only", "repeated_input_c2", "pre_decode_c2"}
@@ -524,9 +526,12 @@ def stream_single_utterance(
                 "last_active_speech_frame": int(last_active_f),
                 "consumed_audio_frontier": int(consumed_frontier),
                 "raw_draft_tokens": len(draft_out.draft_token_ids),
+                "penultimate_closed_risk": semantic_audit.get("penultimate_closed_risk", False),
                 "selection": selection,
                 "raw_draft_ids": list(draft_out.draft_token_ids),
                 "raw_draft": list(draft_out.draft_token_ids),
+                "raw_draft_text": model.tokenizer.decode(
+                    draft_out.draft_token_ids, skip_special_tokens=True),
                 "accepted_ids": list(accepted_ids),
                 "accepted_prefix": list(accepted_ids),
                 "truncated_suffix": list(draft_out.draft_token_ids[len(accepted_ids):]),
@@ -583,6 +588,11 @@ def run_stage1_dataset(
     tau_commit: float = .5,
     tau_hes: Optional[float] = None,
     coverage_options: Optional[dict] = None,
+    ddev_parameters_by_id: Optional[Dict[str, Dict[str, Any]]] = None,
+    fixed_quotas_by_id: Optional[Dict[str, Sequence[int]]] = None,
+    frozen_protocol_sha256: Optional[str] = None,
+    fixed_schedule_sha256: Optional[str] = None,
+    fixed_schedule_arm: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Run one full policy over a manifest and write all logs to `output_dir`."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -595,6 +605,11 @@ def run_stage1_dataset(
 
     for idx, rec in enumerate(records):
         utt_id = str(rec.get("id") or rec.get("utt_id") or f"utt_{idx:05d}")
+        parameter_row = ddev_parameters_by_id[utt_id] if ddev_parameters_by_id is not None else None
+        row_tau_commit = float(parameter_row["tau_commit"]) if parameter_row else tau_commit
+        row_coverage_options = (dict(low=parameter_row["low"], high=parameter_row["high"])
+                                if parameter_row else coverage_options)
+        row_fixed_quotas = fixed_quotas_by_id[utt_id] if fixed_quotas_by_id is not None else None
         wav = load_wav_segment(
             rec["wav_path"],
             offset_sec=float(rec.get("offset_sec", 0.0)),
@@ -612,14 +627,22 @@ def run_stage1_dataset(
             max_new_tokens=max_new_tokens,
             probe=probe,
             probe_trigger=probe_trigger,
-            empty_policy=empty_policy, tau_commit=tau_commit, tau_hes=tau_hes,
-            coverage_options=coverage_options,
+            empty_policy=empty_policy, tau_commit=row_tau_commit, tau_hes=tau_hes,
+            coverage_options=row_coverage_options,
             observer=observer,
             fixed_mean_frames=fixed_mean_frames,
             max_retain_frames=max_retain_frames,
             enable_external_tail_truncation=enable_external_tail_truncation,
             max_kv_len=max_kv_len,
+            fixed_quotas=row_fixed_quotas,
         )
+        if parameter_row is not None:
+            planned = [r["R_frames"] for r in audits]
+            actual = [r["actual_resubmitted_old_frames"] for r in audits]
+            if (not planned or planned[-1] or actual != [0] + planned[:-1]
+                    or len(wav) != rec["samples"] or len(audits) != (len(wav)-1)//CHUNK+1
+                    or (row_fixed_quotas is not None and planned[:-1] != list(row_fixed_quotas))):
+                raise ValueError("D_dev old-frame or sample grid mismatch")
         omni_lines.append(json.dumps(inst, ensure_ascii=False))
         for a in audits:
             all_audits.append(a)
@@ -640,6 +663,30 @@ def run_stage1_dataset(
         whisper_left_context_ms=getattr(model, "whisper_left_context_ms", -1),
         whisper_do_normalize=getattr(model, "whisper_do_normalize", False),
     )
+    if ddev_parameters_by_id is not None:
+        if set(ddev_parameters_by_id) != {str(r.get("id") or r.get("utt_id") or "") for r in records}:
+            raise ValueError("Frozen D_dev parameters do not cover the selected manifest shard")
+        summary["frozen_protocol_sha256"] = frozen_protocol_sha256
+        summary["ddev_calibration_folds"] = {
+            str(k): sum(v["fold"] == k for v in ddev_parameters_by_id.values()) for k in range(5)
+        }
+        summary["ddev_parameter_receipts"] = {
+            key: {name: value[name] for name in
+                  ("fold", "low", "high", "tau_commit", "fit_talks_sha256",
+                   "uncalibrated_default_fallback")}
+            for key, value in ddev_parameters_by_id.items()
+        }
+        summary["uncalibrated_default_fallback_count"] = sum(
+            bool(v.get("uncalibrated_default_fallback", False)) for v in ddev_parameters_by_id.values())
+    if fixed_quotas_by_id is not None:
+        if policy != "fixed_holdback" or fixed_schedule_arm is None:
+            raise ValueError("Measured Fixed@* schedules require fixed_holdback and a named dynamic arm")
+        if set(fixed_quotas_by_id) != {str(r.get("id") or r.get("utt_id") or "") for r in records}:
+            raise ValueError("Fixed schedule does not cover the selected manifest shard")
+        summary["fixed_schedule_name"] = "Fixed@" + fixed_schedule_arm
+        summary["fixed_schedule_sha256"] = fixed_schedule_sha256
+        summary["fixed_schedule_planned_old_frames"] = sum(
+            int(value) for quotas in fixed_quotas_by_id.values() for value in quotas)
     (output_dir / "run_summary.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
     )
@@ -665,6 +712,12 @@ def main() -> None:
     parser.add_argument("--empty-policy", choices=["E0", "E1", "E2"], default="E0")
     parser.add_argument("--tau-commit", type=float, default=.5)
     parser.add_argument("--tau-hes", type=float)
+    parser.add_argument("--frozen-protocol-json", default="")
+    parser.add_argument("--protocol-sha256", default="")
+    parser.add_argument("--fixed-schedules-json", default="")
+    parser.add_argument("--fixed-schedules-sha256", default="")
+    parser.add_argument("--fixed-schedule-arm", choices=["probe_only", "semantic_only",
+                       "sync_holdback_no_trunc", "sync_rollback_full"], default="")
     parser.add_argument("--probe-trigger", type=float, default=0.5)
     parser.add_argument("--probe-ckpt", default="")
     parser.add_argument("--heads-json", default="")
@@ -702,6 +755,78 @@ def main() -> None:
     if args.num_shards <= 0 or not 0 <= args.shard_idx < args.num_shards:
         parser.error("require num-shards > 0 and 0 <= shard-idx < num-shards")
 
+    records = [
+        json.loads(ln)
+        for ln in Path(args.manifest_jsonl).read_text(encoding="utf-8").splitlines()
+        if ln.strip()
+    ]
+    if args.max_samples > 0:
+        records = records[: args.max_samples]
+
+    ddev_parameters_by_id = fixed_quotas_by_id = None
+    protocol_hash = schedule_hash = None
+    if args.frozen_protocol_json:
+        if not args.protocol_sha256:
+            parser.error("--frozen-protocol-json requires --protocol-sha256")
+        protocol_path = Path(args.frozen_protocol_json)
+        payload = protocol_path.read_bytes()
+        protocol_hash = sha256(payload).hexdigest()
+        if protocol_hash != args.protocol_sha256:
+            parser.error("Frozen protocol SHA-256 does not match --protocol-sha256")
+        protocol = json.loads(payload)
+        pins = protocol["inputs"]
+        if (sha256(Path(args.manifest_jsonl).read_bytes()).hexdigest() != pins["candidate"]
+                or args.max_samples or args.match_budget_from or args.max_kv_len or args.heads_json
+                or args.tgt_lang != "zh" or args.empty_policy != "E0" or args.chunk_ms != 960
+                or args.max_retain_frames != 35 or args.probe_trigger != .5 or args.max_new_tokens != 48
+                or args.whisper_left_context_ms != 15000 or args.whisper_padding_mask
+                or not args.whisper_do_normalize or not args.explicit_end_of_speech
+                or args.streaming_prompt_mode != "standard" or args.multiturn_adapter_dir
+                or protocol["head_group"] != "Legacy-K8" or protocol["empty_turn_policy"] != "E0"
+                or protocol["chunk_frames"] != 48 or protocol["max_tail_frames"] != 35
+                or args.policy not in SEMANTIC_POLICIES | {"no_retain", "fixed_holdback", "probe_only"}):
+            parser.error("D_dev manifest or execution settings differ from the frozen protocol")
+        ckpt = Path(args.joint_sft_checkpoint)/"checkpoint.json"
+        if not ckpt.is_file() or sha256(ckpt.read_bytes()).hexdigest() != pins["short_window_step500"]:
+            parser.error("Invalid short window checkpoint")
+        if args.policy in SEMANTIC_POLICIES or args.policy == "probe_only":
+            if not args.probe_ckpt or sha256(Path(args.probe_ckpt).read_bytes()).hexdigest() != pins["c2_weights"]:
+                parser.error("Invalid C2 checkpoint")
+        if args.policy == "sync_rollback_full" and args.disable_external_truncation:
+            parser.error("Full policy requires truncation")
+        args.disable_external_truncation = args.policy != "sync_rollback_full"
+        if (args.policy == "fixed_holdback") != bool(args.fixed_schedules_json):
+            parser.error("Fixed@* requires a named measured schedule")
+        fixed_schedule = None
+        if args.fixed_schedules_json:
+            if not args.fixed_schedule_arm:
+                parser.error("--fixed-schedules-json requires --fixed-schedule-arm")
+            schedule_path = Path(args.fixed_schedules_json)
+            payload = schedule_path.read_bytes()
+            schedule_hash = sha256(payload).hexdigest()
+            if args.fixed_schedules_sha256 != schedule_hash:
+                parser.error("Fixed schedule SHA-256 mismatch")
+            fixed_schedule = json.loads(payload)
+            if args.policy != "fixed_holdback":
+                parser.error("Measured Fixed@* schedules require --policy fixed_holdback")
+        elif args.fixed_schedule_arm or args.fixed_schedules_sha256:
+            parser.error("--fixed-schedule-arm requires --fixed-schedules-json")
+        try:
+            ddev_parameters_by_id, fixed_quotas_by_id = resolve_ddev_run_config(
+                records, protocol, fixed_schedule=fixed_schedule,
+                fixed_schedule_arm=args.fixed_schedule_arm or None)
+        except (KeyError, TypeError, ValueError) as exc:
+            parser.error(f"Invalid frozen D_dev run inputs: {exc}")
+    elif args.protocol_sha256 or args.fixed_schedules_json or args.fixed_schedule_arm or args.fixed_schedules_sha256:
+        parser.error("D_dev parameters and Fixed@* budgets require --frozen-protocol-json")
+
+    records = partition_records(records, args.shard_idx, args.num_shards)
+    if ddev_parameters_by_id is not None:
+        ids = {r["id"] for r in records}
+        ddev_parameters_by_id = {k: ddev_parameters_by_id[k] for k in ids}
+        if fixed_quotas_by_id is not None:
+            fixed_quotas_by_id = {k: fixed_quotas_by_id[k] for k in ids}
+
     dev = resolve_device(args.device)
     model = WhisperQwenSTModel.from_simulsense_dir(
         whisper_path=args.whisper_path,
@@ -732,15 +857,6 @@ def main() -> None:
             fixed_mean,
         )
 
-    records = [
-        json.loads(ln)
-        for ln in Path(args.manifest_jsonl).read_text(encoding="utf-8").splitlines()
-        if ln.strip()
-    ]
-    if args.max_samples > 0:
-        records = records[: args.max_samples]
-    records = partition_records(records, args.shard_idx, args.num_shards)
-
     summary = run_stage1_dataset(
         model=model,
         records=records,
@@ -758,6 +874,11 @@ def main() -> None:
         enable_external_tail_truncation=not args.disable_external_truncation,
         max_kv_len=args.max_kv_len if args.max_kv_len > 0 else None,
         streaming_prompt_mode=args.streaming_prompt_mode,
+        ddev_parameters_by_id=ddev_parameters_by_id,
+        fixed_quotas_by_id=fixed_quotas_by_id,
+        frozen_protocol_sha256=protocol_hash,
+        fixed_schedule_sha256=schedule_hash,
+        fixed_schedule_arm=args.fixed_schedule_arm or None,
     )
     summary["shard_idx"] = args.shard_idx
     summary["num_shards"] = args.num_shards

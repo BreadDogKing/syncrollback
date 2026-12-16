@@ -20,24 +20,27 @@ def parse_judgment(code: str, commits: list[str], observe: int) -> dict:
         raise ValueError("Annotation refers to an empty or nonexistent turn")
     if double is not None and (correct is None or double<correct):
         raise ValueError("Repetition must follow an expression")
-    return dict(known=first!="u", correct=correct, wrong=wrong, double=double, conflict=conflict=="c", lost=conflict=="l",
-                timely=correct is not None and correct<=observe,
-                late=correct is not None and correct>observe,
-                final=correct is not None and not conflict)
+    conflicted = conflict == "c"
+    lost = conflict == "l"
+    final_correct = correct is not None and not conflicted and not lost
+    return dict(known=first!="u", correct=correct, wrong=wrong, double=double,
+                conflict=conflicted, lost=lost, final=final_correct,
+                timely=correct is not None and correct<=observe and final_correct,
+                late=final_correct and correct > observe)
 
 
 def outcome_counts(judgments: list[dict]) -> dict[str, int]:
     """Count exclusive sentence-final outcomes separately from nonexclusive events.
 
-    Preserve the archived annotation schema. Loss of a standalone mention
-    without a competing wrong expression counts as a final omission.
+    Preserve the archived annotation schema. The loss flag counts as a final omission
+    even if a separate wrong expression occurred earlier.
     """
     known = [j for j in judgments if j["known"]]
     counts = Counter()
     for j in known:
         if j["final"]:
             counts["final_correct"] += 1
-        elif j["wrong"] is not None or j["conflict"]:
+        elif j["conflict"] or (j["wrong"] is not None and not j["lost"]):
             counts["final_wrong"] += 1
         else:
             counts["final_missed"] += 1

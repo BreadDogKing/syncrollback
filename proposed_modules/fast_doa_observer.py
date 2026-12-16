@@ -530,32 +530,65 @@ def commit_flags(stop_reason: str, raw_draft, accepted) -> dict[str, bool]:
 
 
 def _risk_suffix(state, words, candidates, end, acoustic, probs, tau_commit, flush):
-    """Test only the contiguous lexical suffix. Trailing punctuation follows its word."""
+    """Peel two adjacent risk intervals without ever skipping an accepted unit.
+
+    A budget edge partitions draft risk only. It never establishes a permanent
+    boundary or counts as evidence of coverage in the acoustic ledger.
+    """
     m = len(probs)
     evidence = []
-    if not candidates or flush:
-        return m, evidence
-    tail = candidates[-1]
-    a, b = tail.start_frame, tail.end_frame
-    if acoustic:
-        # An acoustic fallback defines a risk window, never a word boundary.
-        a = max(a, end-acoustic)
-    elif (end-a > 35 or any(c.state == "COVERED" and c.start_frame <= a and c.end_frame >= b
-                            for c in state.cells.values())):
-        return m, evidence
-    for word in reversed(words):
+    if not candidates or flush or not words:
+        return m, evidence, False
+
+    def covered(a, b):
+        return any(c.state == "COVERED" and c.start_frame <= a and c.end_frame >= b
+                   for c in state.cells.values())
+
+    def check(word, a, b, reason):
         share = float(word.distribution[a:b].sum())
         p = min(probs[i] for i in word.indices)
         anchored = bool(word.weight and a <= word.peak < b and share >= .35)
-        risky = anchored and (bool(acoustic) or p < tau_commit)
-        evidence.append(dict(rows=list(word.indices), peak=word.peak, interval=[a, b],
-                             mass=word.audio_mass, mad=word.mad, share=share, min_prob=p,
-                             reliable=bool(word.weight), risky=risky,
-                             reason="OPEN_TAIL" if acoustic else "closed_uncertain"))
-        if not risky:
-            break
-        m = word.indices[0]
-    return m, evidence
+        return dict(rows=list(word.indices), peak=word.peak, interval=[a, b],
+                    mass=word.audio_mass, mad=word.mad, share=share, min_prob=p,
+                    reliable=bool(word.weight), reason=reason,
+                    risky=anchored and (reason == "OPEN_TAIL" or p < tau_commit))
+
+    tail = candidates[-1]
+    a, b = tail.start_frame, tail.end_frame
+    remaining = len(words)
+    if acoustic:
+        boundary = max(a, end-min(acoustic, 35))
+        while remaining:
+            item = check(words[remaining-1], boundary, end, "OPEN_TAIL")
+            evidence.append(item)
+            if not item["risky"]:
+                break
+            m = item["rows"][0]
+            remaining -= 1
+        if boundary > a:
+            b = min(b, boundary)
+        elif len(candidates) > 1:
+            left = candidates[-2]
+            a, b = left.start_frame, left.end_frame
+        else:
+            return m, evidence, False
+
+    if end-a <= 35 and a < b and not covered(a, b):
+        while remaining:
+            item = check(words[remaining-1], a, b, "closed_uncertain")
+            evidence.append(item)
+            if not item["risky"]:
+                break
+            m = item["rows"][0]
+            remaining -= 1
+
+    diagnostic = False
+    if not acoustic and len(candidates) > 1 and remaining:
+        left = candidates[-2]
+        a, b = left.start_frame, left.end_frame
+        if end-a <= 35 and not covered(a, b):
+            diagnostic = check(words[remaining-1], a, b, "closed_uncertain")["risky"]
+    return m, evidence, diagnostic
 
 
 def coordinate_semantic_turn(
@@ -593,10 +626,10 @@ def coordinate_semantic_turn(
     # A cut in a half word with a weak final Ch2 frame still gets the C2 guard.
     audio, _ = state._mapped_audio(readback, per_head, maps, n)
     abstain = abstain or audio is None
-    m, risk = n, []
+    m, risk, penultimate = n, [], False
     if not final and n and not abstain and policy == "sync_rollback_full":
         words = units(audio, parts, state.low, state.high, merge_cosine=state.merge_cosine)
-        m, risk = _risk_suffix(state, words, candidates, end, acoustic_frames,
+        m, risk, penultimate = _risk_suffix(state, words, candidates, end, acoustic_frames,
                                probabilities, tau_commit, flush)
     accepted = list(draft_ids[:m])
     changes = [(source_start, old_end)] if source_start < old_end else []
@@ -626,17 +659,19 @@ def coordinate_semantic_turn(
     elif abstain:
         total, reason = 0, "observer_abstain"
     elif m < n:
-        total = max(total, end-risk[0]["interval"][0])
-        reason = risk[0]["reason"]
+        hits = [item for item in risk if item["risky"]]
+        total = max(total, end-min(item["interval"][0] for item in hits))
+        reason = hits[-1]["reason"]
     a = 0 if policy == "semantic_only" or final or flush else acoustic_frames
     a, e, r = budget(a, total, size)
     return dict(raw_draft=list(draft_ids), accepted_prefix=accepted, truncated_suffix=list(draft_ids[m:]),
                 a_frames=a, e_frames=e, R_frames=r, keep_audio_frames=size-r,
                 selection=dict(a=a, e=e, total=r, suggested_total=total, interior_gap=gaps,
-                               reasons=[reason], empty_policy=empty_policy),
+                               reasons=(list(dict.fromkeys(x["reason"] for x in hits)) if m < n else [reason]),
+                               empty_policy=empty_policy),
                 clause_pause_flushed=bool(flush and not final), semantic_status="UNKNOWN",
                 history_snapshot=prior, coverage_update=update, interior_gap=gaps,
                 coverage_state=dict(cells=state.snapshot(), committed_text=list(state.committed_text),
                                     semantic_status="UNKNOWN"),
-                risk_evidence=risk, anticipation_used=False, first_step_stop_prob=first_step_stop_prob,
+                risk_evidence=risk, penultimate_closed_risk=penultimate, anticipation_used=False, first_step_stop_prob=first_step_stop_prob,
                 **commit_flags(stop_reason, draft_ids, accepted))

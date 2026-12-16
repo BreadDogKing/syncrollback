@@ -1,27 +1,26 @@
-"""Validate sanitized repaired-candidate status without source IDs or reviewer content."""
+"""Check the aggregate counts of the repaired source packet."""
 import json
 from pathlib import Path
 
-HERE=Path(__file__).resolve().parent
 
 def main():
-    x=json.loads((HERE/"split_audit_candidate_public.json").read_text())
-    assert x["status"]=="candidate_repaired_source_review_pending"
-    assert x["candidate_rows"]==x["candidate_talks"]==40
-    assert x["duration_bins"]=={"short":20,"long":20}
-    assert x["overlap_all"]==0 and all(n==0 for n in x["overlap_counts"].values())
-    assert x["c2_pool_talks"]==[1846,205] and x["talk_folds"]==[8]*5
-    assert x["source_forms_returned"]==[40,40]
-    assert x["audio_window_quarantined"]==2
-    assert x["source_cases_accepted_pending_adjudication"]==38
-    assert x["replacement_forms_pending"]==[2,2]
-    assert x["source_form_sizes_original"]==[915,325]
-    assert x["replacement_form_sizes_pending"]==[42,15]
-    assert x["source_form_sizes_repaired"]==[921,326]
-    assert x["pr5_blind_forms_returned"]==[0,0]
-    assert x["confirm50_sealed"] and not x["confirm50_manifest_read"]
-    assert not x["six_arm_admission"] and not x["protocol_frozen"]
-    assert "C020" not in str(x) and "C022" not in str(x)
-    print("REPAIRED_CANDIDATE_PUBLIC_SUMMARY_VERIFIED")
-if __name__=="__main__":
+    data = json.loads(Path(__file__).with_name("split_audit_candidate_public.json").read_text())
+    assert data["status"] == "returns_verified_joint_confirmation_pending"
+    assert data["candidate_rows"] == data["candidate_talks"] == 40
+    assert data["duration_bins"] == {"short": 20, "long": 20}
+    assert data["overlap_all"] == 0 and not any(data["overlap_counts"].values())
+    assert data["c2_pool_talks"] == [1846, 205] and data["talk_folds"] == [8]*5
+    assert data["source_forms_returned"] == [40, 40] and data["audio_window_quarantined"] == 2
+    assert data["source_cases_accepted_pending_adjudication"] == 40
+    assert data["replacement_forms_returned"] == [2, 2] and data["replacement_forms_pending"] == [0, 0]
+    assert data["source_form_sizes_original"] == [915, 325] and data["replacement_form_sizes"] == [42, 15]
+    assert data["nonfinal_cut_counts"] == [310, 5, 10]
+    assert data["source_form_sizes_repaired"] == [921, sum(data["nonfinal_cut_counts"])]
+    assert data["pr5_blind_forms_returned"] == [798, 798] and data["verified_return_hashes"] == 6
+    assert data["confirm50_sealed"] and not data["confirm50_manifest_read"]
+    assert not data["six_arm_admission"] and not data["protocol_frozen"]
+    print("SOURCE_COUNTS_PASS 40 921 325")
+
+
+if __name__ == "__main__":
     main()

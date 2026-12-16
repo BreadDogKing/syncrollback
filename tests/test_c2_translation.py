@@ -48,7 +48,20 @@ def test_later_compound_can_remove_an_independent_mention():
     from stage01.c2_semantics import parse_judgment
 
     rated = parse_judgment("1l", ["名词", "", "后缀"], 1)
-    assert rated["timely"] and rated["lost"] and not rated["final"] and not rated["conflict"]
+    assert not rated["timely"] and rated["lost"] and not rated["final"] and not rated["conflict"]
+
+
+def test_conflict_suffix_is_not_timed_or_final_correct():
+    from stage01.c2_semantics import outcome_counts, parse_judgment
+
+    turns=["正确", "错误替代", "新冲突"]
+    lost=parse_judgment("1l", turns, 1)
+    conflict=parse_judgment("1w3c", turns, 1)
+    assert not lost["timely"] and not lost["final"]
+    assert not conflict["timely"] and not conflict["final"]
+    assert outcome_counts([lost,conflict]) == dict(
+        n_scorable=2, unknown=0, final_correct=0, final_wrong=1,
+        final_missed=1, first_wrong=1, double=0)
 
 
 def test_corrected_error_and_repetition_are_independent_events():

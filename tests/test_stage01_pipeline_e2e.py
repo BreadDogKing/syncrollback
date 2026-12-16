@@ -827,3 +827,62 @@ def test_no_observer_preserves_first_stop_probability():
     plain = model.draft_turn(state, speech, max_new_tokens=2)
     assert plain.first_step_stop_prob > 0
     assert plain.first_step_stop_prob == pytest.approx(observed.first_step_stop_prob)
+
+
+def test_fold_and_measured_quota_cli_receipts(tmp_path, monkeypatch):
+    """The CLI loads a synthetic signed manifest. Only model weights are substituted."""
+    from hashlib import sha256
+    from stage01 import run_stage1_streaming as runner
+    from stage01.ddev_review import fixed_schedules, fit_commit_folds
+
+    def save(name, data):
+        path = tmp_path/name
+        path.write_text(json.dumps(data))
+        return str(path), sha256(path.read_bytes()).hexdigest()
+
+    folds = {str(i): i % 5 for i in range(40)}
+    cal = fit_commit_folds(folds, {t: [] for t in folds})
+    wav = tmp_path/"speech.wav"
+    sf.write(wav, np.zeros(2*15360), 16000)
+    manifest, digest = save("sample.jsonl", dict(id="s", talk="0", wav_path=str(wav), samples=30720))
+    probe, probe_hash = save("test.pt", {})
+    _, checkpoint_hash = save("checkpoint.json", {})
+    path, pin = save("example.json", dict(
+        folds=folds, fold_calibration=cal, head_group="Legacy-K8", empty_turn_policy="E0",
+        chunk_frames=48, max_tail_frames=35, inputs=dict(candidate=digest,
+        short_window_step500=checkpoint_hash, c2_weights=probe_hash)))
+    common = ["run", "--manifest-jsonl", manifest, "--whisper-path", "tiny", "--qwen-path", "tiny",
+              "--simulsense-dir", "tiny", "--tgt-lang", "zh", "--device", "cpu", "--chunk-ms", "960",
+              "--explicit-end-of-speech", "--whisper-do-normalize", "--whisper-left-context-ms", "15000",
+              "--joint-sft-checkpoint", str(tmp_path), "--frozen-protocol-json", path,
+              "--protocol-sha256", pin]
+    monkeypatch.setattr(runner.WhisperQwenSTModel, "from_simulsense_dir",
+                        lambda **kwargs: _SemanticStreamingModel())
+    monkeypatch.setattr(runner, "load_probe_checkpoint", lambda *args: _TailTruncationProbe())
+    receipts = {}
+    for arm in ("probe_only", "semantic_only", "sync_holdback_no_trunc", "sync_rollback_full"):
+        dest = tmp_path/arm
+        monkeypatch.setattr(sys, "argv", common + ["--policy", arm, "--output-dir", str(dest),
+                                                 "--probe-ckpt", probe])
+        runner.main()
+        info = json.loads((dest/"run_summary.json").read_text())
+        assert info["frozen_protocol_sha256"] == pin
+        assert info["ddev_parameter_receipts"]["s"]["high"] > 1
+        assert info["uncalibrated_default_fallback_count"] == 1
+        rows = [json.loads(line) for line in (dest/"turn_audit.jsonl").read_text().splitlines()]
+        receipts[arm] = {"s": rows}
+        if arm == "sync_rollback_full":
+            assert rows[0]["accepted_text"] == "译" and rows[0]["raw_draft_text"] == "译文"
+    schedules = fixed_schedules(receipts, {"s": "group"})
+    schedule, schedule_hash = save("schedules.json", schedules)
+    for arm in receipts:
+        dest = tmp_path/("fixed_"+arm)
+        monkeypatch.setattr(sys, "argv", common + ["--policy", "fixed_holdback", "--output-dir", str(dest),
+                          "--fixed-schedules-json", schedule, "--fixed-schedule-arm", arm,
+                          "--fixed-schedules-sha256", schedule_hash])
+        runner.main()
+        info = json.loads((dest/"run_summary.json").read_text())
+        assert info["fixed_schedule_sha256"] == schedule_hash
+        assert info["fixed_schedule_name"] == "Fixed@" + arm
+        assert info["total_planned_old_frames"] == info["final_turn_received_old_frames"]
+        assert info["total_actual_resubmitted_old_frames"] == receipts[arm]["s"][1]["actual_resubmitted_old_frames"]
