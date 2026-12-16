@@ -14,7 +14,7 @@
 
 ## 2026-12-16 生成前留尾对照
 
-[声学消融报告](runs/en_zh_960ms_predecode_retain_20261216_r1/REPORT.md)与[唯一主表及句末互斥三分类账本](runs/en_zh_960ms_predecode_retain_20261216_r1/PREDECODE_TABLES_r2.md)覆盖 180 条解码。在 `short_window_step500` 与 60 句英中开发样本上，生成前截短送入 LLM 的音频嵌入未见稳定按时翻译收益，且增加了短输入停笔与困难组等待延迟。Whisper 仍编码了截至切点的完整可见波形。短输入、已提交历史和等待行为共同变化，无法据此分离单一原因。两份 798 对已验收，[独立一致率与计分说明](runs/en_zh_960ms_predecode_retain_20261216/HUMAN_REVIEW.md)单列。47 条分歧待共同确认，纯声学实验停止。
+[声学消融报告](runs/en_zh_960ms_predecode_retain_20261216_r1/REPORT.md)与[唯一主表及句末互斥三分类账本](runs/en_zh_960ms_predecode_retain_20261216_r1/PREDECODE_TABLES_r2.md)覆盖 180 条解码。在 `short_window_step500` 与 60 句英中开发样本上，生成前截短送入 LLM 的音频嵌入未见稳定按时翻译收益，且增加了短输入停笔与困难组等待延迟。Whisper 仍编码了截至切点的完整可见波形。短输入、已提交历史和等待行为共同变化，无法据此分离单一原因。两份 798 对已验收，[独立一致率与计分说明](runs/en_zh_960ms_predecode_retain_20261216/HUMAN_REVIEW.md)单列。47 条分歧已共同确认并[重算配对结果](runs/en_zh_960ms_predecode_retain_20261216/JOINT_REVIEW_RESULTS.md)。
 
 实现范围是 `stage01/run_stage1_streaming.py`、`stage01/c2_translation.py` 与对应流水线回归测试。协议、实现核对和 910B 验证见[实施说明](runs/en_zh_960ms_predecode_retain_20261216/IMPLEMENTATION.md)及[解码协议](runs/en_zh_960ms_predecode_retain_20261216/PROTOCOL.md)。本快照未包含逐句记录、源音频、权重、盲态卡片或策略键。
 
