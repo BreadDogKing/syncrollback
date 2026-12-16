@@ -412,8 +412,10 @@ class FastDOAObserver:
         expected = sum(int(span["kv_end"])-int(span["kv_start"]) for span in self._audio_spans)
         for head in self.heads_by_layer[layer_idx]:
             kv_head = head//group
-            logits = torch.matmul(q[0, head].float(), key_states[0, kv_head].float().transpose(0,1))*scale
-            probs = torch.softmax(logits, dim=-1).squeeze(0)
+            # Outer decoder autocast can downcast matmul despite explicit float inputs.
+            with torch.amp.autocast(device_type=q.device.type, enabled=False):
+                logits = torch.matmul(q[0, head].float(), key_states[0, kv_head].float().T)*scale
+                probs = torch.softmax(logits, dim=-1).squeeze(0)
             parts = []
             for span in self._audio_spans:
                 lo, hi = int(span["kv_start"]), int(span["kv_end"])

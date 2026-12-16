@@ -299,3 +299,17 @@ def test_full_stream_matches_independent_saved_inputs_and_receipts():
                                        "empty_committed_turn")] == [1, 1, 2]
     path = Path(__file__).with_name("synthetic_coverage_receipts.json")
     assert receipts == json.loads(path.read_text())
+
+
+def test_observer_preserves_fp32_inside_mixed_precision():
+    observer = FastDOAObserver([(0, 0)])
+    observer.start_turn(0, 17)
+    g = torch.Generator().manual_seed(17)
+    q = torch.randn(1, 1, 1, 64, generator=g).bfloat16()
+    k = torch.randn(1, 1, 17, 64, generator=g).bfloat16()
+    with torch.amp.autocast("cpu", dtype=torch.bfloat16):
+        observer.record_rotated_qk(0, q, k, 1/8)
+    ref = torch.softmax(k[0, 0].double().mv(q[0, 0, 0].double())/8, dim=0)
+    got = observer._step_head_attns[0, 0][0]
+    assert got.dtype == torch.float32
+    torch.testing.assert_close(got.double(), ref, atol=1e-6, rtol=0)
