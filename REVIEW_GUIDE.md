@@ -18,13 +18,12 @@
 
 ## 2026-12-16 生成前留尾对照
 
-[三臂结果与限制](runs/en_zh_960ms_predecode_retain_20261216/RESULTS.md)覆盖冻结的 60 句和 180 条真实解码。生成前 C2 相对原生成后 C2 的按时正确差，自然组为 −1.57 个百分点 [−9.43, +5.84]，困难组为 −5.26 [−15.18, +5.39]。同额预算下，生成前 C2 对生成前 Fixed 的差为自然 −3.17 [−8.46, +1.45]、困难 +4.58 [−5.33, +15.26]。配对结果来自策略隐藏的 AI 初评，区间均按 talk 重采样。短输入轮数增加，困难组生成前 C2 的立即 EOS 为 60/204，原 C2 为 46/204。独立双语评分和听审仍待完成。
+[声学消融报告](runs/en_zh_960ms_predecode_retain_20261216_r1/REPORT.md)与[唯一主表及句末互斥三分类账本](runs/en_zh_960ms_predecode_retain_20261216_r1/PREDECODE_TABLES_r2.md)覆盖 180 条解码。在 `short_window_step500` 与 60 句英中开发样本上，生成前截短送入 LLM 的音频嵌入未见稳定按时翻译收益，且增加了短输入停笔与困难组等待延迟。Whisper 仍编码了截至切点的完整可见波形。短输入、已提交历史和等待行为共同变化，无法据此分离单一原因。词级结果为策略隐藏的 AI 初评。两份各 798 项双语盲表待人工回填核验，之后直接归档，纯声学实验封板。
 
 实现范围是 `stage01/run_stage1_streaming.py`、`stage01/c2_translation.py` 与对应流水线回归测试。协议、实现核对和 910B 验证见[实施说明](runs/en_zh_960ms_predecode_retain_20261216/IMPLEMENTATION.md)及[解码协议](runs/en_zh_960ms_predecode_retain_20261216/PROTOCOL.md)。本快照未包含逐句记录、源音频、权重、盲态卡片或策略键。
 
 在项目 CPU 容器中运行 `python3 -Bu -c 'import sys,pytest; sys.modules["bitsandbytes"]=None; sys.modules["torch_npu"]=None; sys.exit(pytest.main(["tests/","-q"]))'`，246 项通过。真实解码与 XCOMET-XL 验证在 Ascend 910B 上完成。
 
-评审请判断生成前 C2 与原 C2 的配对差异是否支持翻译改善，短输入立即 EOS 增多对应用风险的影响，以及生成前 C2 相对同额 Fixed 的动态收益是否稳定。当前词级评分是 AI 初评。双语复核和听审尚未完成，声学阶段结论仍开放。
 
 ## 先看这四项证据
 
@@ -91,7 +90,6 @@
 
 ## 2026-12-16 第一批执行
 
-[生成前留尾复核](runs/en_zh_960ms_predecode_retain_20261216_r1/REPORT.md)和[分母、配对区间与句末互斥账本](runs/en_zh_960ms_predecode_retain_20261216_r1/PREDECODE_TABLES_r2.md)复用了既有 180 条 910B 轨迹及评分。本次修正了句末互斥统计，将首错和重复作为独立事件。两份 798 项双语表单仍待独立审读，听审也未完成，报告只把 AI 初评称为初评。
 
 [旧 20 场机制诊断](runs/en_zh_960ms_syncrollback_dev_20261216_r1/STAGE1_ARCHIVE_DIAGNOSTICS.md)覆盖五组对齐头、46 句重叠窗口、固定历史下的四级覆盖规则和 30 个空轮。旧存档缺少块内 Ch1，本轮按冻结 Whisper 与 C2 在 CPU 上补算，并报告它与原切点记录的数值差异。逐句映射、音频、注意力矩阵和盲审键留在受控区。[公开汇总校验脚本](runs/en_zh_960ms_syncrollback_dev_20261216_r1/verify_archive_summary.py)只读取随包的汇总和排名表。
 
