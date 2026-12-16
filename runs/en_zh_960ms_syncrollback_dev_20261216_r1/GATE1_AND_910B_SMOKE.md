@@ -38,4 +38,6 @@ A one-device technical smoke on Ascend 910B3 completed 3 disjoint development ut
 
 ## Current admission
 
-The smoke predates the mixed-cut patch. The [source intake](SOURCE_REVIEW_STATUS.md) records the completed joint adjudication. Real-anchor calibration and protocol freeze remain pending under the [development protocol](DDEV_CANDIDATE.md). The six-arm study is awaiting admission.
+After the mixed-cut patch, the same three non-protected development utterances completed a fresh Ascend 910B4 smoke with one NPU, 20 CPU cores and 120 GB memory. Across 19 turns and 88 checked Readback rows, the maximum absolute error was 1.05e-6. There were zero greedy-token changes, zero KV mapping errors and 289 measured old frames. All draft and accepted token sequences matched the earlier smoke. Three first-step EOS and three empty commits were recorded. The sample contained zero fully truncated drafts. Median state decision and paired observer overhead were 5.94 ms and 15.41 ms. The timing uses a fixed observer order and includes warm-up.
+
+The [source intake](SOURCE_REVIEW_STATUS.md) records the completed joint adjudication. Calibration and protocol freeze remain pending under the [development protocol](DDEV_CANDIDATE.md). The six-arm study is awaiting admission.
