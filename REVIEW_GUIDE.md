@@ -14,7 +14,7 @@
 
 ## 2026-12-16 生成前留尾对照
 
-[声学消融报告](runs/en_zh_960ms_predecode_retain_20261216_r1/REPORT.md)与[唯一主表及句末互斥三分类账本](runs/en_zh_960ms_predecode_retain_20261216_r1/PREDECODE_TABLES_r2.md)覆盖 180 条解码。在 `short_window_step500` 与 60 句英中开发样本上，生成前截短送入 LLM 的音频嵌入未见稳定按时翻译收益，且增加了短输入停笔与困难组等待延迟。Whisper 仍编码了截至切点的完整可见波形。短输入、已提交历史和等待行为共同变化，无法据此分离单一原因。词级结果为策略隐藏的 AI 初评。两份各 798 项双语盲表待人工回填核验，之后直接归档，纯声学实验封板。
+[声学消融报告](runs/en_zh_960ms_predecode_retain_20261216_r1/REPORT.md)与[唯一主表及句末互斥三分类账本](runs/en_zh_960ms_predecode_retain_20261216_r1/PREDECODE_TABLES_r2.md)覆盖 180 条解码。在 `short_window_step500` 与 60 句英中开发样本上，生成前截短送入 LLM 的音频嵌入未见稳定按时翻译收益，且增加了短输入停笔与困难组等待延迟。Whisper 仍编码了截至切点的完整可见波形。短输入、已提交历史和等待行为共同变化，无法据此分离单一原因。两份 798 对已验收，[独立一致率与计分说明](runs/en_zh_960ms_predecode_retain_20261216/HUMAN_REVIEW.md)单列。47 条分歧待共同确认，纯声学实验停止。
 
 实现范围是 `stage01/run_stage1_streaming.py`、`stage01/c2_translation.py` 与对应流水线回归测试。协议、实现核对和 910B 验证见[实施说明](runs/en_zh_960ms_predecode_retain_20261216/IMPLEMENTATION.md)及[解码协议](runs/en_zh_960ms_predecode_retain_20261216/PROTOCOL.md)。本快照未包含逐句记录、源音频、权重、盲态卡片或策略键。
 
@@ -82,3 +82,5 @@
 ## 发布范围
 
 这里保留聚合报告、实验协议、配置和支撑代码。内网路径、主机名及调度配置用占位符替换，报告省略部分内部标识；涉及这些占位符的补充脚本须改用本地设置。未发布模型权重、训练与评测数据、逐样本运行输出、完整日志、盲评底稿或第三方基线源码（未核实再分发许可）；内置 OmniSTEval 保留其原许可。
+
+本次英中盲审计分修订通过 248 项 CPU 测试。核验入口为 `python3 -m pytest -q tests/test_c2_translation.py` 和 `python3 -m pytest -q tests/`。请核对 c、l 的计分归宿和共同可判分母。共同仲裁尚未定稿。
