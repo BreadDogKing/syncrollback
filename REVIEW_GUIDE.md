@@ -83,4 +83,4 @@
 
 这里保留聚合报告、实验协议、配置和支撑代码。内网路径、主机名及调度配置用占位符替换，报告省略部分内部标识；涉及这些占位符的补充脚本须改用本地设置。未发布模型权重、训练与评测数据、逐样本运行输出、完整日志、盲评底稿或第三方基线源码（未核实再分发许可）；内置 OmniSTEval 保留其原许可。
 
-本次英中盲审计分修订通过 248 项 CPU 测试。核验入口为 `python3 -m pytest -q tests/test_c2_translation.py` 和 `python3 -m pytest -q tests/`。请核对 c、l 的计分归宿和共同可判分母。共同仲裁尚未定稿。
+英中盲审计分修订通过 248 项 CPU 测试。核验入口为 `python3 -m pytest -q tests/test_c2_translation.py` 和 `python3 -m pytest -q tests/`。评审可核对 c、l 的计分归宿、共同可判分母和按 talk 配对的区间。
