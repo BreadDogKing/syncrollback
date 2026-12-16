@@ -499,3 +499,41 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+
+def physical_word_observations(record: dict, turns: Sequence[dict]) -> dict:
+    """Share physical MFA cuts across arms and score actual encoded old-frame intervals."""
+    from stage01.causal_boundaries import CHUNK, FRAME, coverage, reference_cut
+
+    cuts, words = [], {}
+    if (len(turns) != len(record["cuts"]) + 1 or not turns[-1]["is_final_turn"]
+            or turns[-1]["end_sample"] != record["samples"] or turns[-1]["planned_retain_frames"]):
+        raise ValueError("Incomplete physical turn ledger")
+    for i, turn in enumerate(turns):
+        old = turn["actual_resubmitted_old_frames"]
+        planned = turns[i-1]["planned_retain_frames"] if i else 0
+        cursor = i * CHUNK
+        if (turn["utt_id"] != record["id"] or turn["turn_idx"] != i or turn["new_start_sample"] != cursor
+                or turn["end_sample"] != min(cursor + CHUNK, record["samples"])
+                or turn["is_final_turn"] != (i == len(turns)-1)
+                or old != planned or turn["carried_samples"] != planned * FRAME
+                or turn["received_start_sample"] != cursor - planned * FRAME
+                or turn["raw_slice_start_sample"] != cursor - old * FRAME
+                or turn["llm_old_end_sample"] != cursor or old > turn["adapted_valid_frames"]
+                or turn["adapted_valid_frames"] != turn["num_audio_frames_in_turn"]):
+            raise ValueError("Plan and actual receipt disagree")
+        if not i:
+            continue
+        ref = record["cuts"][i-1]
+        ref_now = dict(cut=cursor, **reference_cut(record["word_intervals"], cursor))
+        if ref != ref_now:
+            raise ValueError("MFA grid drift")
+        observed = coverage(ref, cursor, turn["raw_slice_start_sample"], turn["llm_old_end_sample"])
+        cuts.append(dict(**ref, received=old, coverage=observed, llm_received_full_coverage=observed=="full"))
+        if ref["category"] == "word" and ref["index"] not in words:
+            complete = (ref["end"]-1)//CHUNK
+            if complete >= len(turns):
+                raise ValueError("Word extends beyond source")
+            words[ref["index"]] = dict(word=ref["index"], first_cut_turn=i-1, complete_turn=complete,
+                                       main=ref["main"])
+    return dict(cuts=cuts, words=list(words.values()), total=sum(x["received"] for x in cuts))

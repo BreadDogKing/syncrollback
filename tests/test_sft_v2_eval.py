@@ -49,7 +49,21 @@ def _turn(uid, index, text, reason="eos"):
 
 
 @pytest.fixture
-def artifacts(tmp_path, monkeypatch):
+def r1_ledgers(tmp_path, monkeypatch):
+    """Use the frozen ledgers when present, or isolated fixtures in the public package."""
+    if (evaluator.PILOT_R1 / "npu_run").is_dir():
+        return
+    root = tmp_path / "synthetic_r1"
+    for split in SPLITS:
+        path = root / "npu_run" / f"{split}_base" / "turn_audit.jsonl"
+        path.parent.mkdir(parents=True)
+        _write_rows(path, [_turn("example", 0, ""), _turn("example", 1, TEXT)])
+        monkeypatch.setitem(evaluator.R1_BASE_LEDGER_SHA256, split, _sha(path))
+    monkeypatch.setattr(evaluator, "PILOT_R1", root)
+
+
+@pytest.fixture
+def artifacts(tmp_path, monkeypatch, r1_ledgers):
     root = tmp_path / "npu_run"
     root.mkdir()
     (root / "train").mkdir()
@@ -122,12 +136,15 @@ def test_full_matched_splits_local_laal_and_pending_reviews(artifacts):
         assert base["per_utterance"][0]["turns"][1]["ca_finish_ms"] == 1170
 
 
-def test_r1_empty_eos_comparison_is_descriptive_and_hash_pinned():
+def test_r1_empty_eos_comparison_is_descriptive_and_hash_pinned(r1_ledgers, monkeypatch):
     for split in SPLITS:
         summary = evaluator.r1_wait_reference(split)
         assert summary["descriptive_only"] is True
         assert len(summary["ledger"]["sha256"]) == 64
         assert 0 <= summary["nonfinal_immediate_empty_eos_rate"] <= 1
+        monkeypatch.setitem(evaluator.R1_BASE_LEDGER_SHA256, split, "0" * 64)
+        with pytest.raises(ValueError, match="frozen r1"):
+            evaluator.r1_wait_reference(split)
 
 
 def test_evaluate_command_refuses_confirmation_input_before_parsing(artifacts, tmp_path, capsys):

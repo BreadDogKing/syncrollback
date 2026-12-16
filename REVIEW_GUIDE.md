@@ -1,10 +1,59 @@
-# SyncRollback：评审入口与结果 / Review guide
+# SyncRollback 阶段成果与评审索引
 
-评审快照：2026-12-13。方法的主问题是：在 LLM **实际重送旧音频帧数**相当时，选择性重听词边界能否比固定留尾更好？必须在接收轮核对非末轮旧帧、单列末轮，并在共享解码协议下报告质量与延迟。下列探索性结果没有回答这项主问题。
+2026-12-14 · En→Zh · 960 ms · 冻结 `short_window_step500`
 
-**Reviewer summary.** The native En→Zh SimulSense baseline completed ACL60 dev and eval. The tested 960 ms SFT candidates did not pass their quality/latency gates. The matched-budget comparison is not complete, and En→De lacks required assets in this snapshot. The package contains code and aggregate reports, not weights, datasets, or private review files.
+**建议暂缓扩大实验。** 等预算分配可以提高声学覆盖，但一次性复验的静音误留超限。两个翻译诊断均缺少足够证据证明动态分配能稳定改善按时补译。当前保留未合并原生推理，AlignAtt 仅用于诊断。原 Stage A 延迟判定不变，`pilot_200` 未启动，`confirm50` 继续封存。
 
-## 评审顺序
+## 留尾感知训练和五臂交叉评估
+
+[第 500 步实测结论](runs/en_zh_960ms_retain_sft_20261215_r1/RESULTS.md)与[配对区间及完整指标](runs/en_zh_960ms_retain_sft_20261215_r1/RESULT_TABLES.md)覆盖两个底座、60 句和 900 条真实解码。新 C2 的严格按时正确数在自然组净增 1 词、困难组净减 5 词，等预算优势未能稳定复现。保持原准入判定。独立双语复核和听审仍待完成。
+
+## 2026-12-15 更新
+
+[C2 四臂实测与结论](runs/en_zh_960ms_c2_translation_20261215_r1/REPORT.md) 已覆盖 40 场、60 条英中开发样本。等预算下严格完整覆盖在自然组净增 42 个、困难组净增 50 个。策略隐藏的 AI 初评中，按时正确两组均净少 1 个，待独立双语复核。请优先核对[配对表与质量延迟](runs/en_zh_960ms_c2_translation_20261215_r1/TABLES.md)、[审读边界](runs/en_zh_960ms_c2_translation_20261215_r1/REVIEW.md)、[开发曲线](runs/en_zh_960ms_c2_translation_20261215_r1/DEV_CURVE.md)和[同历史分叉](runs/en_zh_960ms_c2_translation_20261215_r1/WITNESS_RESULTS.md)。原准入判定保持。
+
+## 2026-12-16 生成前留尾对照
+
+[声学消融报告](runs/en_zh_960ms_predecode_retain_20261216_r1/REPORT.md)与[唯一主表及句末互斥三分类账本](runs/en_zh_960ms_predecode_retain_20261216_r1/PREDECODE_TABLES_r2.md)覆盖 180 条解码。在 `short_window_step500` 与 60 句英中开发样本上，生成前截短送入 LLM 的音频嵌入未见稳定按时翻译收益，且增加了短输入停笔与困难组等待延迟。Whisper 仍编码了截至切点的完整可见波形。短输入、已提交历史和等待行为共同变化，无法据此分离单一原因。两份 798 对已验收，[独立一致率与计分说明](runs/en_zh_960ms_predecode_retain_20261216/HUMAN_REVIEW.md)单列。47 条分歧已共同确认并[重算配对结果](runs/en_zh_960ms_predecode_retain_20261216/JOINT_REVIEW_RESULTS.md)。
+
+实现范围是 `stage01/run_stage1_streaming.py`、`stage01/c2_translation.py` 与对应流水线回归测试。协议、实现核对和 910B 验证见[实施说明](runs/en_zh_960ms_predecode_retain_20261216/IMPLEMENTATION.md)及[解码协议](runs/en_zh_960ms_predecode_retain_20261216/PROTOCOL.md)。本快照未包含逐句记录、源音频、权重、盲态卡片或策略键。
+
+在项目 CPU 容器中运行 `python3 -Bu -c 'import sys,pytest; sys.modules["bitsandbytes"]=None; sys.modules["torch_npu"]=None; sys.exit(pytest.main(["tests/","-q"]))'`，246 项通过。真实解码与 XCOMET-XL 验证在 Ascend 910B 上完成。
+
+
+## 先看这四项证据
+
+| 评审问题 | 实测及结论边界 | 证据 |
+| --- | --- | --- |
+| 同额重听能多覆盖多少跨块词？ | 在 128 场的 722 个自然切点上，C2 与 Fixed 各带入 5,847 帧。严格完整覆盖 392/522 对 220/522，差 +32.95 个百分点，按场配对的 95% 区间为 [+27.91, +38.11]。静音误留 6/89，超过 5% 上限。 | [三线结论](runs/en_zh_960ms_3track_20261214_r1/REPORT.md) · [24 个检查点与一次性复验](runs/en_zh_960ms_3track_20261214_r1/PROBE_TABLES.md) |
+| 词界覆盖能带来及时补译吗？ | 独立 12 场，MFA 与 Fixed 各实收 388 帧。按零留尾、Fixed、MFA 的顺序，首次听完整词时正确 36、34、31 个，句末正确 39、38、38 个。42 个词中 3 个疑似音频错位。 | [逐臂分母、长度和案例](runs/en_zh_960ms_3track_20261214_r1/MFA_REPORT.md) |
+| 推理加速能否用于统一比较？ | 14 轮同草稿提交结构一致。合并批量的 RTF 为 0.698–0.763，P95 为 1,258–1,342 ms，仍高于 960 ms 步长。历史 35 条中有 15 条改变译文，出现新错义。 | [同卡 ABBA](runs/en_zh_960ms_3track_20261214_r1/ABBA.md) · [语义差异表](runs/en_zh_960ms_3track_20261214_r1/SEMANTIC_AUDIT.md) |
+| 读出已译位置能否推断未译尾段？ | AlignAtt 按场重选头后定位命中 176/179。联合策略误留全部 13 个无尾段对照。固定历史分叉中，离线语义参照与 Fixed 各实收 916 帧，按时正确 40/49 对 39/49，句末均为 44/49。 | [发现集、受控干预与分叉](runs/en_zh_960ms_alignatt_20261214_r1/REPORT.md) · [复现说明](runs/en_zh_960ms_alignatt_20261214_r1/REPRODUCE.md) |
+
+## 如何核对结论
+
+1. **先分清预算与观察单位。** 声学回放核对下一轮带入的旧波形是否覆盖词首到切点。翻译实验核对实际进入 LLM 的旧帧，首轮为零，计入末轮接收。固定历史分叉只干预一次，按全部 50 个切点计费，语义评分共同排除 1 个无法判定项。三类实验的分母不同。
+2. **核对训练和选型。** 原池 2,239 场中，保守排除与确认保护并集重叠的 188 场。训练 1,846 场，开发 205 场。唯一合格候选 C 第 2 轮的严格召回为 473/522，旧模型为 184/522。两者使用的预算不同。等额收益只取 C2 与匹配的 Fixed。原 128 场的复验机会已用完。
+3. **分开评估语义证据。** MFA 诊断的 39 个严格切点与 39 个可判定源词成员不同。AlignAtt 的固定历史分叉使用另一批样本。语义审读尚缺独立人工复核。长输入适应性、目标语序重排与延迟提交都是待检验的解释。
+4. **检查实施记录。** 真实实验使用 Ascend 910B。三线阶段独立检出 CPU 回归 224 项通过，继承三线实现的 AlignAtt 阶段独立检出 227 项通过。两阶段均有 torchvision 图像扩展警告。真实数据、模型权重与逐句记录留在受控工作区。CPU 检查入口为 `python3 -m pytest tests/ -v`，运行时隔离了可选插件和设备导入。
+
+## 从原始计划追溯到实测
+
+| 节点 | 方案和实施记录 |
+| --- | --- |
+| 历史诊断 | [Stage A 短窗回归](runs/en_zh_960ms_short_window_step500_20261213_r1/REPORT.md) · [旧 Probe 实测](runs/en_zh_960ms_stage1_explore_20261214_r1/PHASE1_REPORT.md) · [覆盖口径修订](runs/en_zh_960ms_stage1_explore_20261214_r1/PHASE1_AUDIT_ADDENDUM.md) |
+| 三线实验 | [合议意见与执行方案](CONSENSUS_REVIEW_AND_3TRACK_EXECUTION_PLAN_20261214.md) · [因果修订原协议](runs/en_zh_960ms_probe_causal_revision_20261214_r1/PROTOCOL.md) · [运行协议与短尾修订](runs/en_zh_960ms_3track_20261214_r1/PROTOCOL.md) |
+| AlignAtt | [可行性与对齐头筛选计划](ALIGNATT_FEASIBILITY_AND_HEAD_SELECTION_20261214.md) · [实际完成范围和停止条件](runs/en_zh_960ms_alignatt_20261214_r1/REPORT.md) |
+
+## 希望评审员判断的问题
+
+- 静音误留超限后，是否应先在新独立样本上区分词界附近与长静音的错误，保留当前 5% 判据？
+- 是否优先补充 35 帧内可完整重听的欠译词及已译完负例，独立双语复核后再评估留尾分配？
+- 在统一未合并原生推理下，如何区分延迟提交、输入变长和更新声学表示对迟译的影响？
+
+## 历史背景与复现入口
+
+此前的[词项偏好方案](runs/en_zh_960ms_lexical_choice_trial_20261214_r1/REVIEW.md)已暂停。下列实验记录按各自阶段保留。
 
 1. **方法与标准：**[技术规范](PROPOSAL_TECHNICAL_SPEC.md)说明 Raw-KV 回滚、三通道探针、长停顿处理和非对称 EOS 归因；[设计理由与选头方案](SYNCROLLBACK_NEXT_STEPS_AND_DESIGN_RATIONALE_20261210.md)是早期方案，不是更新后的结果报告。
 2. **复现：**[运行指南](README.md)和[资产来源](ASSET_SOURCES.md)给出依赖、模型版本和清单格式。核心实现在 [`proposed_modules/`](proposed_modules/)，训练、标定、推理及评分在 [`stage01/`](stage01/)，运行入口在 [`scripts/`](scripts/)。本地 E2E 用小模型与合成数据检查接口，不是 910B 质量验证。
@@ -24,10 +73,14 @@
 
 [固定版权重与清单缺口](runs/stage1_en_de_assets_20261210_r3/REPORT.md)记录仅有已校验的适配器配置，缺少权重及同语向标定/测试清单。未完成真机评测，无 En→De 质量或延迟数字。
 
-## 发布快照的测试
+## 较早快照的测试记录
 
-在离线 Ascend 镜像容器中、未挂载 NPU 运行 `python3 -m pytest tests/ -v`：174 项通过、10 项失败、9 项报错。17 项需要本快照未包含的旧实验产物；另 2 项在该容器遇到 Ascend 运行时错误。此结果不等于全套通过，也不是新的 910B 实验。
+12 月 14 日增量：在独立发布检出中运行[三组定向 CPU 测试](runs/en_zh_960ms_lexical_choice_trial_20261214_r1/REVIEW.md)，12 项通过、1 项环境警告。未重跑全套或新 NPU 训练。
+
+12 月 13 日基线：在离线 Ascend 镜像容器中、未挂载 NPU 运行 `python3 -m pytest tests/ -v`：174 项通过、10 项失败、9 项报错。17 项需要当时快照未包含的旧实验产物；另 2 项在该容器遇到 Ascend 运行时错误。此结果不等于全套通过，也不是新的 910B 实验。
 
 ## 发布范围
 
 这里保留聚合报告、实验协议、配置和支撑代码。内网路径、主机名及调度配置用占位符替换，报告省略部分内部标识；涉及这些占位符的补充脚本须改用本地设置。未发布模型权重、训练与评测数据、逐样本运行输出、完整日志、盲评底稿或第三方基线源码（未核实再分发许可）；内置 OmniSTEval 保留其原许可。
+
+英中盲审计分修订通过 248 项 CPU 测试。核验入口为 `python3 -m pytest -q tests/test_c2_translation.py` 和 `python3 -m pytest -q tests/`。评审可核对 c、l 的计分归宿、共同可判分母和按 talk 配对的区间。

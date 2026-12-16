@@ -320,3 +320,105 @@ if __name__ == "__main__":
     test_budget_carryover_and_anti_starvation_guard()
     test_asymmetric_eos_keeps_synonym_positive_gradients_and_spares_post_error_eos()
     print("ALL v4.1 FINAL TEST SUITES PASSED!")
+
+
+def test_zero_history_subframe_tail_uses_fresh_frame():
+    from stage01.causal_replay import suffix
+    from stage01.causal_boundaries import CHUNK
+    import torch
+
+    end = CHUNK + 1
+    windows = {(end, 0): torch.zeros(35, 2), (end, 0, "fresh"): torch.ones(1, 2)}
+    raw, _, _, start = suffix(windows, CHUNK, end, 0)
+    assert start == CHUNK and raw.sum() == 2
+
+
+def test_masked_single_and_batch_match_35_frame_decisions():
+    torch.manual_seed(29)
+    probe = WordCompletenessProbe(encoder_dim=8, hidden_dim=16).eval()
+    x = torch.randn(2, 83, 8)
+    mask = torch.ones(2, 83)
+    mask[0, 48:] = 0
+    single = probe.predict_probs(x[:1, :48])
+    mixed = probe.predict_probs(x, valid_mask=mask)
+    left = extract_tail_boundary_candidates(
+        *(part[0] for part in single), max_subword_holdback_frames=35
+    )
+    right = extract_tail_boundary_candidates(
+        *(part[0, :48] for part in mixed), max_subword_holdback_frames=35
+    )
+    assert left.unfinished_tail_frames == right.unfinished_tail_frames
+    assert left.cut_in_unfinished_word == right.cut_in_unfinished_word
+    assert [c.frame_idx for c in left.candidates] == [c.frame_idx for c in right.candidates]
+
+
+def test_alignment_observer_matches_full_gqa_and_preserves_readback():
+    from types import SimpleNamespace
+
+    from stage01.alignatt_diagnostic import AlignmentRows
+
+    rng = torch.Generator().manual_seed(42)
+    config = SimpleNamespace(num_hidden_layers=2, num_attention_heads=4, num_key_value_heads=2)
+    live = AlignmentRows(config)
+    forced = AlignmentRows(config, forced_tokens=2)
+    live.check = True
+    for layer in range(2):
+        q = torch.randn(1, 4, 5, 4, generator=rng)
+        k = torch.randn(1, 2, 8, 4, generator=rng)
+        mask = torch.ones(5, 8, dtype=torch.bool).tril(diagonal=3)[None, None]
+        forced.record_mask(layer, mask)
+        forced.record_rotated_qk(layer_idx=layer, query_states=q, key_states=k, scaling=0.5)
+        for i in range(3):
+            live.record_mask(layer, mask[:, :, :3, :6] if i == 0 else None)
+            live.record_rotated_qk(layer_idx=layer, query_states=q[:, :, 0 if i == 0 else i + 2:i + 3],
+                                   key_states=k[:, :, :6 + i], scaling=0.5)
+    online, stats = live.finish(2, [0, 3, 4])
+    replay, _ = forced.finish(2, [0, 3, 4])
+    torch.testing.assert_close(online, replay)
+    assert stats["positions"] == [5, 6, 7]
+    assert stats["ref_rows"] == 6 and stats["ref_error"] < 1e-6
+    assert stats["ref_peak_diff"] == 0 and stats["sum_error"] < 1e-6
+    assert (online.sum(-1) < 1).all()
+
+
+def test_alignment_observer_rejects_missing_rows_and_masked_history():
+    from types import SimpleNamespace
+
+    import pytest
+
+    from stage01.alignatt_diagnostic import AlignmentRows
+
+    config = SimpleNamespace(num_hidden_layers=1, num_attention_heads=4, num_key_value_heads=2)
+    obs = AlignmentRows(config)
+    data = dict(layer_idx=0, query_states=torch.ones(1, 4, 1, 4),
+                key_states=torch.ones(1, 2, 4, 4), scaling=0.5)
+    obs.record_mask(0, torch.tensor([[[[False, True, True, True]]]]))
+    with pytest.raises(ValueError, match="Masked"):
+        obs.record_rotated_qk(**data)
+    obs.record_mask(0, None)
+    obs.record_rotated_qk(**data)
+    with pytest.raises(ValueError, match="Missing"):
+        obs.finish(1, [0, 2])
+    empty, _ = obs.finish(0, [0, 2])
+    assert empty.shape == (4, 1, 2)
+    torch.testing.assert_close(empty, torch.full_like(empty, 0.25))
+
+
+def test_c2_sweep_shares_onset_search_and_accounts_for_margin():
+    from stage01.causal_replay import decision
+
+    class Detector:
+        def predict_probs(self, x):
+            onset = torch.zeros(1, 48)
+            onset[0, 40] = .8
+            return onset, torch.full_like(onset, .6), torch.full_like(onset, .75)
+
+    x = torch.zeros(48, 2)
+    base = decision(Detector(), x)
+    assert base["planned"] == 9
+    assert decision(Detector(), x, margin=3)["planned"] == 11
+    assert decision(Detector(), x, trigger=.7)["planned"] == 0
+    assert decision(Detector(), x, "onset", trigger=.7, margin=3)["planned"] == 11
+    off = decision(Detector(), x, "onset", trigger=.8, diagnostics=True)
+    assert off["planned"] == 0 and off["candidates"][0][0] == 40
+    assert decision(Detector(), x, "vad", 10, trigger=.8)["planned"] == 0

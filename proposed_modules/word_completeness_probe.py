@@ -83,17 +83,27 @@ class WordCompletenessProbe(nn.Module):
             nn.Linear(hidden_dim, 3),
         )
 
-    def forward(self, encoder_states: Tensor) -> Tensor:
+    def forward(self, encoder_states: Tensor, valid_mask: Tensor | None = None) -> Tensor:
         """Return `(B, S, 3)` logits: `[boundary_heatmap, in_unfinished_word, speech_active]`."""
         x = F.gelu(self.in_proj(encoder_states))
+        if valid_mask is not None:
+            mask = valid_mask.to(device=x.device, dtype=x.dtype)
+            if mask.shape != x.shape[:2]:
+                raise ValueError("valid_mask must have shape (batch, frames)")
+            # The biased projection maps padded zero features to nonzero activations.
+            x = x * mask.unsqueeze(-1)
         conv_out = self.temporal_conv(x.transpose(1, 2)).transpose(1, 2)
         x = self.norm1(x + F.gelu(conv_out))
         return self.ffn(x)
 
     @torch.no_grad()
-    def predict_probs(self, encoder_states: Tensor) -> tuple[Tensor, Tensor, Tensor]:
+    def predict_probs(
+        self, encoder_states: Tensor, valid_mask: Tensor | None = None
+    ) -> tuple[Tensor, Tensor, Tensor]:
         """Return `(boundary_probs, in_unfinished_word_probs, speech_active_probs)`, each `(B, S)`."""
-        logits = self.forward(encoder_states.to(dtype=self.in_proj.weight.dtype)).float()
+        logits = self.forward(
+            encoder_states.to(dtype=self.in_proj.weight.dtype), valid_mask=valid_mask
+        ).float()
         probs = torch.sigmoid(logits)
         return probs[..., 0], probs[..., 1], probs[..., 2]
 
@@ -105,9 +115,11 @@ class WordCompletenessProbe(nn.Module):
         speech_active_targets: Tensor,
         valid_mask: Tensor | None = None,
         boundary_pos_weight: float = 3.0,
+        *,
+        cut_weights: Tensor | None = None,
     ) -> Tensor:
         """Joint BCE loss across all 3 channels."""
-        logits = self.forward(encoder_states).float()
+        logits = self.forward(encoder_states, valid_mask=valid_mask).float()
         b_tgt = boundary_targets.float().to(logits.device)
         u_tgt = in_unfinished_targets.float().to(logits.device)
         a_tgt = speech_active_targets.float().to(logits.device)
@@ -126,7 +138,17 @@ class WordCompletenessProbe(nn.Module):
 
         if valid_mask is not None:
             mask = valid_mask.float().to(logits.device)
-            return (loss_mat * mask).sum() / mask.sum().clamp_min(1.0)
+            frame_loss = (loss_mat * mask).sum() / mask.sum().clamp_min(1.0)
+            if cut_weights is None:
+                return frame_loss
+            lengths = mask.sum(-1).long()
+            if (lengths <= 0).any() or cut_weights.shape != lengths.shape:
+                raise ValueError("Expected positive lengths and one cut weight per example")
+            # The data loader checks the physical word-cut class against u_tgt.
+            last_loss = loss_u.gather(1, (lengths - 1).unsqueeze(1)).squeeze(1)
+            return frame_loss + 0.1 * (last_loss * cut_weights.to(last_loss)).mean()
+        if cut_weights is not None:
+            raise ValueError("Cut loss requires valid_mask")
         return loss_mat.mean()
 
 

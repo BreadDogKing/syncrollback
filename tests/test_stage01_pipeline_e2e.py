@@ -242,6 +242,62 @@ def test_budget_match_counts_old_frames_received_on_final_input(tmp_path: Path):
     assert compute_actual_mean_resubmitted_frames(audit_path) == 7.0
 
 
+@pytest.mark.parametrize('policy,expected', [('probe_only', 9), ('mfa_word_holdback', 15)])
+def test_independent_commit_and_final_receive(policy, expected, monkeypatch):
+    import stage01.run_stage1_streaming as streaming
+
+    def forbidden(**kwargs):
+        pytest.fail('Independent policy went through attention coordination')
+
+    monkeypatch.setattr(streaming, 'coordinate_text_commit_and_tail_retention', forbidden)
+    model = _FakeStreamingModel()
+    _, turns = stream_single_utterance(
+        model, np.zeros(15360 + 320, dtype=np.float32), utt_id='cut', tgt_lang='zh',
+        policy=policy, chunk_ms=960, enable_external_tail_truncation=False,
+        probe=_TailTruncationProbe() if policy == 'probe_only' else None, word_intervals=[[10560, 15520]])
+    assert [turn['planned_retain_frames'] for turn in turns] == [expected, 0]
+    assert [turn['actual_resubmitted_old_frames'] for turn in turns] == [0, expected]
+    assert model.committed_audio_frames == [48 - expected, expected + 1]
+    assert all(turn['accepted_ids'] == turn['raw_draft_ids'] for turn in turns)
+
+
+@pytest.mark.parametrize("policy,kwargs,expected_retain", [
+    ("pre_decode_c2", {"probe": _TailTruncationProbe()}, 9),
+    ("pre_decode_fixed", {"fixed_quotas": [8]}, 8),
+    ("pre_decode_mfa", {"word_intervals": [[10560, 15520]]}, 15),
+])
+def test_pre_decode_policies_draft_and_commit_the_same_prefix(policy, kwargs, expected_retain):
+    model = _FakeStreamingModel()
+    _, turns = stream_single_utterance(
+        model, np.zeros(15360 + 320, dtype=np.float32), utt_id=policy, tgt_lang="zh",
+        policy=policy, chunk_ms=960, enable_external_tail_truncation=False, **kwargs)
+    assert [t["planned_retain_frames"] for t in turns] == [expected_retain, 0]
+    assert [t["llm_draft_frames"] for t in turns] == [48 - expected_retain, expected_retain + 1]
+    assert model.committed_audio_frames == [48 - expected_retain, expected_retain + 1]
+    assert [t["committed_audio_frames"] for t in turns] == [t["llm_draft_frames"] for t in turns]
+    assert [t["llm_repeated_frames"] for t in turns] == [0, 0]
+
+
+def test_pre_decode_zero_retain_matches_no_retain_draft_lengths():
+    class NoBoundaryProbe:
+        def predict_probs(self, raw):
+            z = torch.zeros((1, raw.shape[1]))
+            return z, z, z
+
+    wav = np.zeros(15360 + 320, dtype=np.float32)
+    baseline = _FakeStreamingModel()
+    candidate = _FakeStreamingModel()
+    _, base_turns = stream_single_utterance(
+        baseline, wav, utt_id="zero", tgt_lang="zh", policy="no_retain", chunk_ms=960,
+        enable_external_tail_truncation=False, probe=NoBoundaryProbe())
+    _, pre_turns = stream_single_utterance(
+        candidate, wav, utt_id="prezero", tgt_lang="zh", policy="pre_decode_c2", chunk_ms=960,
+        enable_external_tail_truncation=False, probe=NoBoundaryProbe())
+    assert [t["planned_retain_frames"] for t in pre_turns] == [0, 0]
+    assert [t["llm_draft_frames"] for t in pre_turns] == [t["num_audio_frames_in_turn"] for t in base_turns]
+    assert [t["committed_audio_frames"] for t in pre_turns] == [t["committed_audio_frames"] for t in base_turns]
+
+
 def test_repeated_input_matches_fixed_budget_and_commits_all_audio():
     wav = np.zeros(16000 * 2 + 6400, dtype=np.float32)
     fixed_model = _FakeStreamingModel()
@@ -622,3 +678,30 @@ def test_evaluator_rejects_xcomet_score_count_mismatch(tmp_path: Path, monkeypat
             comet_model="mock/XCOMET",
             require_xcomet=True,
         )
+
+
+def test_readonly_alignment_rows_with_real_qwen3_cache():
+    from stage01.alignatt_diagnostic import AlignmentRows
+
+    model = _build_tiny_backbone()
+    state = model.init_streaming_state("zh")
+    columns = []
+    for turn in range(2):
+        _, emb = model.encode_speech_with_raw_states(
+            context_wav=np.zeros((turn + 1) * 3200, dtype=np.float32), cur_samples=3200,
+        )
+        before = state.past_key_values.get_seq_length()
+        plain = model.draft_turn(state, emb, max_new_tokens=3, is_final_turn=bool(turn))
+        observer = AlignmentRows(model.llm.config)
+        observer.check = True
+        trial = model.draft_turn(state, emb, observer=observer, max_new_tokens=3, is_final_turn=bool(turn))
+        assert trial.draft_token_ids == plain.draft_token_ids and trial.stop_reason == plain.stop_reason
+        assert state.past_key_values.get_seq_length() == before
+        columns.extend(range(*observer.audio))
+        probs, info = observer.finish(len(trial.draft_token_ids), columns)
+        assert probs.shape == (8, len(trial.draft_token_ids) + 1, len(columns))
+        assert info["ref_error"] < 1e-6 and info["sum_error"] < 1e-6
+        model.commit_turn(state, emb, trial.draft_token_ids, keep_audio_frames=emb.shape[1],
+                          is_final_turn=bool(turn))
+        assert state.turn_spans[-1].audio_span == observer.audio
+        assert state.turn_spans[-1].text_span[0] == info["positions"][0] + 1
