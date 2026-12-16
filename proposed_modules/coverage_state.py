@@ -172,7 +172,7 @@ def online_segments(vad, onset, edge, *, split_peak=None):
             spans.append((start, t, False))
             start = t
     if start is not None:
-        spans.append((start, len(vad), edge[-1] >= .5))
+        spans.append((start, len(vad), bool(edge[-1] >= .5)))
     # Only an extracted local maximum can subdivide the last voiced open run.
     # The left piece still has to pass its own association and midpoint tests.
     if spans and spans[-1][2] and split_peak is not None and split_peak in onset:

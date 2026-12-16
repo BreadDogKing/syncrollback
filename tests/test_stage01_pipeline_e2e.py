@@ -746,6 +746,8 @@ def test_semantic_policies_keep_s_d_k_and_audit_prefix(policy,truncate):
         enable_external_tail_truncation=truncate,
     )
     first=turns[0]
+    import json
+    json.dumps(turns, allow_nan=False)
     assert first["encoder_valid_frames"] == 48
     assert first["llm_draft_frames"] == first["encoder_valid_frames"]
     assert first["committed_audio_frames"] == first["encoder_valid_frames"]-first["planned_retain_frames"]
@@ -783,6 +785,8 @@ def test_semantic_full_policy_falls_back_when_readback_abstains():
         probe=_TailTruncationProbe(),observer=object(),enable_external_tail_truncation=True,
     )
     first=turns[0]
+    import json
+    json.dumps(turns, allow_nan=False)
     assert first["coverage_state"]["coverage_update"]["observer_abstain"]
     assert first["accepted_prefix"] == first["raw_draft"]
     assert not first["truncated_suffix"]
