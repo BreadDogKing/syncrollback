@@ -23,3 +23,10 @@ for group in ["current","history"]:
     output[group] = [table[t] for t in sorted(table)]
 output["coverage"] = json.loads((HERE/"coverage_r4.json").read_text())
 dump("archive_summary_r4.json", output)
+
+
+# Current reviewed D_dev intake status only. Source labels, aliases and talk IDs stay controlled.
+repair = json.loads((HERE/"split_audit_candidate_public.json").read_text())
+(HERE/"split_audit_candidate_public.json").write_text(
+    json.dumps(repair, indent=2) + "\n"
+)

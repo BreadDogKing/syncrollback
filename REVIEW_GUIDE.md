@@ -95,9 +95,11 @@
 
 ## 2026-12-16 第二批实现
 
+[D_dev 源侧双人回填状态](runs/en_zh_960ms_syncrollback_dev_20261216_r1/SOURCE_REVIEW_STATUS.md)汇总 38 条有效录音窗的一致性。两条错位窗已隔离，每位审读者还需补标 D001、D002，共 42 个词和 15 个切点。候选保持短长各 20，talk 级交集均为零。仲裁和折外协议冻结尚未完成。PR 5 的 798 项双语盲审仍待回传。
+
 [在线语义覆盖实现状态](runs/en_zh_960ms_syncrollback_dev_20261216_r1/STAGE2_IMPLEMENTATION.md)描述三种策略入口、严格 Readback 行核验、首步停止概率、KV 源帧映射及 CoverageState 账本。[关卡一和 910B 冒烟收据](runs/en_zh_960ms_syncrollback_dev_20261216_r1/GATE1_AND_910B_SMOKE.md)记录分步重算 L1、可信 Ch0 拆段对照、离线/在线 120 轮一致性、CPU 全套测试及 Ascend 910B3 三条样本技术冒烟。冒烟不是质量评估或六臂实验。五轮合成收据及两阶段盲审约定见[合成收据](tests/synthetic_coverage_receipts.json)和[D_dev 标注协议](runs/en_zh_960ms_syncrollback_dev_20261216_r1/DDEV_CANDIDATE.md)。
 
-[候选集隔离汇总](runs/en_zh_960ms_syncrollback_dev_20261216_r1/split_audit_candidate_public.json)覆盖短窗和第二版微调集、C2 训练/标定/锁定开发集、旧 35、128 talk、旧声学 60、混合选头 1,541、旧 AlignAtt 20、pilot_200 及 confirm50 保护并集，talk 交集全为零。40 条、40 个 talk 的盲态标注候选及两份标注表已经在受控区准备。当前源侧回填为 0/40 每位审读者，PR 5 的 798 项回填也为 0/798 每位。它尚未成为冻结 D_dev。
+[候选集隔离汇总](runs/en_zh_960ms_syncrollback_dev_20261216_r1/split_audit_candidate_public.json)覆盖短窗和第二版微调集、C2 训练/标定/锁定开发集、旧 35、128 talk、旧声学 60、混合选头 1,541、旧 AlignAtt 20、pilot_200 及 confirm50 保护并集，talk 交集全为零。40 条候选已由两位审读者回填。音频核验隔离 2 条不匹配样本，保留 38 条有效回填，并准备每人 2 条新样本复核。其余分歧尚待裁决。PR 5 的 798 项回填为 0/798 每位。修订集尚未成为冻结 D_dev。
 
 ## 验证与下一步
 
@@ -107,6 +109,6 @@
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 TORCH_DEVICE_BACKEND_AUTOLOAD=0 python3 -B -m pytest -p no:cacheprovider -q tests/
 ~~~
 
-阶段二实现和 CPU 接口测试已通过。独立评审快照完整测试为 275 passed，1 个已知 torchvision 扩展警告。三条 910B 技术冒烟已通过，不含质量结论。第一阶段人工双语复核和听审、D_dev 双人标签、难度分组和 frozen_protocol SHA 尚未完成，未提交六臂开发作业。pilot_200 继续暂停，confirm50 继续封存。
+阶段二实现和 CPU 接口测试已通过。独立评审快照完整测试为 275 passed，1 个已知 torchvision 扩展警告。三条 910B 技术冒烟已通过，不含质量结论。PR 5 双语盲审未完成。D_dev 原表已收到，38 场有效源侧标签待仲裁，两场已隔离并准备替换。裁决、难度分组和 frozen_protocol SHA 尚未完成，未提交六臂开发作业。pilot_200 继续暂停，confirm50 继续封存。
 
 评审应重点核对 Readback 行映射和弃权路径、连续尾部覆盖更新、候选 split 排除清单、人工标签与协议冻结条件。设备实现已通过小样本技术核对，真实数据上的截断收益、质量、延迟和六臂结果仍未验证。

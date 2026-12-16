@@ -38,6 +38,6 @@ A one-device technical smoke on Ascend 910B3 completed 3 disjoint development ut
 
 ## Human and six-arm admission
 
-Both source-side forms remain unreturned at 0/40 each. The independent 798-item PR5 forms remain unreturned at 0/798 each. The 40-talk material is source-only pre-labeling and does not assess policy outcomes. Actual missed-translation or truncation review requires a second post-decode blinded packet with only the audio visible at that cut and the actual committed Chinese history.
+Both original source-side forms were returned. Audio audit isolated two mismatched windows. The remaining 38 cases are pending adjudication, and each reviewer has two replacement cases pending. The separate PR5 798-item forms remain unreturned at 0/798 each. The source set is not yet complete because each reviewer still needs to return two replacement cases. Source review does not assess policy outcomes. Actual missed-translation or truncation review requires a second post-decode blinded packet with only the audio visible at that cut and the actual committed Chinese history.
 
 Do not generate frozen_protocol.json from the engineering threshold used in these synthetic cases. First lock the source labels and resolve disagreements. Then use talk-held-out calibration or a separately locked calibration subset, record all inputs and parameter hashes, and verify the protocol SHA before any six-arm decode. Keep pilot_200 paused and confirm50 sealed.

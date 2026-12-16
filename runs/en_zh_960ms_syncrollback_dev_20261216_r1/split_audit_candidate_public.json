@@ -1,11 +1,12 @@
 {
-  "status": "candidate_only_unlabeled",
+  "status": "candidate_repaired_source_review_pending",
   "candidate_rows": 40,
   "candidate_talks": 40,
   "duration_bins": {
     "short": 20,
     "long": 20
   },
+  "overlap_all": 0,
   "overlap_counts": {
     "confirm50_and_protected_union": 0,
     "mixed_window_overlap_talks": 0,
@@ -23,15 +24,6 @@
     "old_20": 0,
     "pilot_200": 0
   },
-  "overlap_all": 0,
-  "confirm50_sealed": true,
-  "confirm50_manifest_read": false,
-  "reviewer_forms": [
-    40,
-    40
-  ],
-  "independent_labels_returned": 0,
-  "six_arm_admission": false,
   "c2_pool_talks": [
     1846,
     205
@@ -42,5 +34,37 @@
     8,
     8,
     8
+  ],
+  "source_forms_returned": [
+    40,
+    40
+  ],
+  "audio_window_quarantined": 2,
+  "source_cases_accepted_pending_adjudication": 38,
+  "replacement_forms_pending": [
+    2,
+    2
+  ],
+  "pr5_blind_forms_returned": [
+    0,
+    0
+  ],
+  "confirm50_sealed": true,
+  "confirm50_manifest_read": false,
+  "six_arm_admission": false,
+  "protocol_frozen": false,
+  "candidate_manifest_sha256": "f37ad2aeaa6b710a7331bfdff67613605640447f5c67e4ba1420cc4fd8e2cbf7",
+  "next_gate": "two independent D001 and D002 source returns then adjudication and fold-isolated calibration",
+  "source_form_sizes_original": [
+    915,
+    325
+  ],
+  "replacement_form_sizes_pending": [
+    42,
+    15
+  ],
+  "source_form_sizes_repaired": [
+    921,
+    326
   ]
 }
