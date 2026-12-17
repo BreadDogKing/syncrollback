@@ -110,6 +110,6 @@
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 TORCH_DEVICE_BACKEND_AUTOLOAD=0 python3 -B -m pytest -p no:cacheprovider -q tests/
 ~~~
 
-阶段二实现和 CPU 接口测试已通过。本轮独立评审快照完整测试为 283 passed，1 个已知 torchvision 扩展警告。三条 910B 技术冒烟已通过，不含质量结论。两份双语回填及共同裁决已归档。主策略与四档专属 Fixed 均已完成，实际译文的历史条件双人盲审待回填。 首轮同历史盲审包已生成，每人 40 个匿名前缀。 九套冻结结果的 P0-2 日志审计已完成，[诊断结果](runs/en_zh_960ms_syncrollback_dev_20261216_r1/P0_DIAGNOSIS_RESULTS.md)可查。P0-1 按切点分层抽样共 96 个匿名候选，首批等待双评审共同意见。尚未改在线策略或阈值。
+阶段二实现和 CPU 接口测试已通过。本轮独立评审快照完整测试为 283 passed，1 个已知 torchvision 扩展警告。三条 910B 技术冒烟已通过，不含质量结论。两份双语回填及共同裁决已归档。主策略与四档专属 Fixed 均已完成，实际译文的历史条件双人盲审待回填。 首轮同历史盲审包已生成，每人 40 个匿名前缀。 九套冻结结果的 P0-2 日志审计已完成，[诊断结果](runs/en_zh_960ms_syncrollback_dev_20261216_r1/P0_DIAGNOSIS_RESULTS.md)可查。P0-1 首批 8 项已锁定共同意见，余下 88 项按每场切点顺序分五批并行。扩展区间、EOS 四格表与截断分支见[补充核账](runs/en_zh_960ms_syncrollback_dev_20261216_r1/P0_SUPPLEMENT.md)。尚未改在线策略或阈值。
 
 评审应重点核对 Readback 行映射和弃权路径、连续尾部覆盖更新、候选 split 排除清单、人工标签与协议冻结条件。设备实现已通过小样本技术核对，真实数据上的截断收益、质量、延迟和六臂结果仍未验证。
