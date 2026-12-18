@@ -272,6 +272,7 @@ def test_pre_decode_policies_draft_and_commit_the_same_prefix(policy, kwargs, ex
         model, np.zeros(15360 + 320, dtype=np.float32), utt_id=policy, tgt_lang="zh",
         policy=policy, chunk_ms=960, enable_external_tail_truncation=False, **kwargs)
     assert [t["planned_retain_frames"] for t in turns] == [expected_retain, 0]
+    assert [t["encoder_valid_frames"] for t in turns] == [48, expected_retain + 1]
     assert [t["llm_draft_frames"] for t in turns] == [48 - expected_retain, expected_retain + 1]
     assert model.committed_audio_frames == [48 - expected_retain, expected_retain + 1]
     assert [t["committed_audio_frames"] for t in turns] == [t["llm_draft_frames"] for t in turns]
@@ -705,3 +706,183 @@ def test_readonly_alignment_rows_with_real_qwen3_cache():
                           is_final_turn=bool(turn))
         assert state.turn_spans[-1].audio_span == observer.audio
         assert state.turn_spans[-1].text_span[0] == info["positions"][0] + 1
+
+
+class _SemanticStreamingModel(_FakeStreamingModel):
+    def __init__(self):
+        super().__init__()
+        self.tokenizer = SimpleNamespace(decode=lambda ids, **kwargs: "译文"[:len(ids)])
+
+    def draft_turn(self, state, adapted_speech_embeds, *, source_frame_start=None, **kwargs):
+        n = int(adapted_speech_embeds.shape[1])
+        rows = torch.zeros((2,n),dtype=torch.float32)
+        if n:
+            rows[0,min(4,n-1)] = 1.0
+            rows[1,max(0,n-4):] = 1.0/min(4, n)
+        maps = [dict(column_start=0,column_end=n,
+                     source_start_frame=source_frame_start,
+                     source_end_frame=None if source_frame_start is None else source_frame_start+n,
+                     turn_index=0,version=0)] if n else []
+        return SimpleNamespace(
+            draft_token_ids=[7,8],draft_token_probs=[.95,.95],
+            draft_text="译文",stop_reason=SimpleNamespace(value="max_tokens"),
+            draft_to_audio_attn=rows,num_audio_frames_in_turn=n,
+            first_step_stop_prob=.125,sampling_temperature=0.0,
+            draft_to_audio_readback=rows,per_head_readback=torch.stack([rows,rows]),
+            audio_column_map=maps,observer_abstain=False,
+        )
+
+
+@pytest.mark.parametrize("policy,truncate", [
+    ("semantic_only",False),("sync_holdback_no_trunc",False),("sync_rollback_full",True),
+])
+def test_semantic_policies_keep_s_d_k_and_audit_prefix(policy,truncate):
+    from stage01.run_stage1_streaming import stream_single_utterance
+
+    _, turns = stream_single_utterance(
+        _SemanticStreamingModel(),np.zeros(15360+320,dtype=np.float32),
+        utt_id=policy,tgt_lang="zh",policy=policy,chunk_ms=960,
+        probe=_TailTruncationProbe(),observer=object(),
+        enable_external_tail_truncation=truncate,
+    )
+    first=turns[0]
+    import json
+    json.dumps(turns, allow_nan=False)
+    assert first["encoder_valid_frames"] == 48
+    assert first["llm_draft_frames"] == first["encoder_valid_frames"]
+    assert first["committed_audio_frames"] == first["encoder_valid_frames"]-first["planned_retain_frames"]
+    assert first["keep_audio_frames"] == first["committed_audio_frames"]
+    assert first["first_step_stop_prob"] == .125 and first["sampling_temperature"] == 0
+    state=first["coverage_state"]
+    assert state["semantic_status"] == "UNKNOWN"
+    assert state["coverage_update"]["committed_token_count"] == len(first["accepted_prefix"])
+    assert first["truncated_suffix"] == first["raw_draft_ids"][len(first["accepted_prefix"]):]
+    if policy == "semantic_only":
+        assert state["a_frames"] == 0
+    if policy == "sync_rollback_full":
+        assert first["external_rule_truncated"]
+    if policy == "sync_holdback_no_trunc":
+        assert not first["external_rule_truncated"]
+    assert turns[-1]["is_final_turn"] and turns[-1]["planned_retain_frames"] == 0
+
+
+def test_semantic_full_policy_falls_back_when_readback_abstains():
+    from stage01.run_stage1_streaming import stream_single_utterance
+
+    class AbstainingModel(_SemanticStreamingModel):
+        def draft_turn(self,*args,**kwargs):
+            row=super().draft_turn(*args,**kwargs)
+            row.draft_to_audio_attn=None
+            row.draft_to_audio_readback=None
+            row.per_head_readback=None
+            row.audio_column_map=[]
+            row.observer_abstain=True
+            return row
+
+    _, turns = stream_single_utterance(
+        AbstainingModel(),np.zeros(15360+320,dtype=np.float32),
+        utt_id="abstain",tgt_lang="zh",policy="sync_rollback_full",chunk_ms=960,
+        probe=_TailTruncationProbe(),observer=object(),enable_external_tail_truncation=True,
+    )
+    first=turns[0]
+    import json
+    json.dumps(turns, allow_nan=False)
+    assert first["coverage_state"]["coverage_update"]["observer_abstain"]
+    assert first["accepted_prefix"] == first["raw_draft"]
+    assert not first["truncated_suffix"]
+
+
+def test_draft_turn_exposes_prefill_stop_prob_without_an_extra_forward():
+    from proposed_modules.fast_doa_observer import FastDOAObserver
+
+    model=_build_tiny_backbone()
+    state=model.init_streaming_state("zh")
+    calls=[]
+    original=model.llm.forward
+    def counted(*args,**kwargs):
+        output=original(*args,**kwargs)
+        calls.append(output)
+        return output
+    model.llm.forward=counted
+    observer=FastDOAObserver([(0,0)])
+    result=model.draft_turn(state,torch.zeros((1,4,64)),observer=observer,
+                            max_new_tokens=2,source_frame_start=100)
+    expected=torch.softmax(calls[0].logits[:,-1,:].float(),dim=-1)[
+        0,list(model._stop_token_ids)].sum()
+    assert result.first_step_stop_prob == pytest.approx(float(expected))
+    assert len(calls) == len(result.draft_token_ids)+1
+    assert result.sampling_temperature == 0
+    assert result.draft_to_audio_readback.shape[0] == len(result.draft_token_ids)
+    assert result.audio_column_map[0]["source_start_frame"] == 100
+    assert result.audio_column_map[0]["source_end_frame"] == 104
+
+
+def test_no_observer_preserves_first_stop_probability():
+    from proposed_modules.fast_doa_observer import FastDOAObserver
+    model = _build_tiny_backbone()
+    state = model.init_streaming_state("zh")
+    speech = torch.zeros((1, 4, 64))
+    observed = model.draft_turn(state, speech, observer=FastDOAObserver([(0, 0)]),
+                                max_new_tokens=2, source_frame_start=0)
+    plain = model.draft_turn(state, speech, max_new_tokens=2)
+    assert plain.first_step_stop_prob > 0
+    assert plain.first_step_stop_prob == pytest.approx(observed.first_step_stop_prob)
+
+
+def test_fold_and_measured_quota_cli_receipts(tmp_path, monkeypatch):
+    """The CLI loads a synthetic signed manifest. Only model weights are substituted."""
+    from hashlib import sha256
+    from stage01 import run_stage1_streaming as runner
+    from stage01.ddev_review import fixed_schedules, fit_commit_folds
+
+    def save(name, data):
+        path = tmp_path/name
+        path.write_text(json.dumps(data))
+        return str(path), sha256(path.read_bytes()).hexdigest()
+
+    folds = {str(i): i % 5 for i in range(40)}
+    cal = fit_commit_folds(folds, {t: [] for t in folds})
+    wav = tmp_path/"speech.wav"
+    sf.write(wav, np.zeros(2*15360), 16000)
+    manifest, digest = save("sample.jsonl", dict(id="s", talk="0", wav_path=str(wav), samples=30720))
+    probe, probe_hash = save("test.pt", {})
+    _, checkpoint_hash = save("checkpoint.json", {})
+    path, pin = save("example.json", dict(
+        folds=folds, fold_calibration=cal, head_group="Legacy-K8", empty_turn_policy="E0",
+        chunk_frames=48, max_tail_frames=35, inputs=dict(candidate=digest,
+        short_window_step500=checkpoint_hash, c2_weights=probe_hash)))
+    common = ["run", "--manifest-jsonl", manifest, "--whisper-path", "tiny", "--qwen-path", "tiny",
+              "--simulsense-dir", "tiny", "--tgt-lang", "zh", "--device", "cpu", "--chunk-ms", "960",
+              "--explicit-end-of-speech", "--whisper-do-normalize", "--whisper-left-context-ms", "15000",
+              "--joint-sft-checkpoint", str(tmp_path), "--frozen-protocol-json", path,
+              "--protocol-sha256", pin]
+    monkeypatch.setattr(runner.WhisperQwenSTModel, "from_simulsense_dir",
+                        lambda **kwargs: _SemanticStreamingModel())
+    monkeypatch.setattr(runner, "load_probe_checkpoint", lambda *args: _TailTruncationProbe())
+    receipts = {}
+    for arm in ("probe_only", "semantic_only", "sync_holdback_no_trunc", "sync_rollback_full"):
+        dest = tmp_path/arm
+        monkeypatch.setattr(sys, "argv", common + ["--policy", arm, "--output-dir", str(dest),
+                                                 "--probe-ckpt", probe])
+        runner.main()
+        info = json.loads((dest/"run_summary.json").read_text())
+        assert info["frozen_protocol_sha256"] == pin
+        assert info["ddev_parameter_receipts"]["s"]["high"] > 1
+        assert info["uncalibrated_default_fallback_count"] == 1
+        rows = [json.loads(line) for line in (dest/"turn_audit.jsonl").read_text().splitlines()]
+        receipts[arm] = {"s": rows}
+        if arm == "sync_rollback_full":
+            assert rows[0]["accepted_text"] == "译" and rows[0]["raw_draft_text"] == "译文"
+    schedules = fixed_schedules(receipts, {"s": "group"})
+    schedule, schedule_hash = save("schedules.json", schedules)
+    for arm in receipts:
+        dest = tmp_path/("fixed_"+arm)
+        monkeypatch.setattr(sys, "argv", common + ["--policy", "fixed_holdback", "--output-dir", str(dest),
+                          "--fixed-schedules-json", schedule, "--fixed-schedule-arm", arm,
+                          "--fixed-schedules-sha256", schedule_hash])
+        runner.main()
+        info = json.loads((dest/"run_summary.json").read_text())
+        assert info["fixed_schedule_sha256"] == schedule_hash
+        assert info["fixed_schedule_name"] == "Fixed@" + arm
+        assert info["total_planned_old_frames"] == info["final_turn_received_old_frames"]
+        assert info["total_actual_resubmitted_old_frames"] == receipts[arm]["s"][1]["actual_resubmitted_old_frames"]

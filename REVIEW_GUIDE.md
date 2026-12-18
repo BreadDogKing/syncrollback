@@ -10,6 +10,10 @@
 
 ## 2026-12-15 更新
 
+[合并历史强锚点句后的选头](runs/en_zh_alignatt4llm_20261215_r10/RESULT.md) 共 1,541 句，八头中七个保持一致。第八名随样本构成变化，尚无混合头组的独立评测。
+
+[AlignAtt 实体选头与流式留尾](ALIGNATT_ENTITY_HEADS_RESULT_20261215.md) 在 1,000 条长句上选头，独立留出 41 条有效句的读回 TS 为 60.44%，旧 AlignAtt 八头为 32.07%。固定旧阈值回放时，3 个上限内的完整欠译词均未留够。五折重标定后，2,338 帧总计划下末行峰值可覆盖 3 个，但 13 个无尾段切点全部误留。请结合[匿名汇总复算脚本](runs/en_zh_960ms_alignatt_20261214_r1/check_entity_summary.py)审核证据边界。
+
 [C2 四臂实测与结论](runs/en_zh_960ms_c2_translation_20261215_r1/REPORT.md) 已覆盖 40 场、60 条英中开发样本。等预算下严格完整覆盖在自然组净增 42 个、困难组净增 50 个。策略隐藏的 AI 初评中，按时正确两组均净少 1 个，待独立双语复核。请优先核对[配对表与质量延迟](runs/en_zh_960ms_c2_translation_20261215_r1/TABLES.md)、[审读边界](runs/en_zh_960ms_c2_translation_20261215_r1/REVIEW.md)、[开发曲线](runs/en_zh_960ms_c2_translation_20261215_r1/DEV_CURVE.md)和[同历史分叉](runs/en_zh_960ms_c2_translation_20261215_r1/WITNESS_RESULTS.md)。原准入判定保持。
 
 ## 2026-12-16 生成前留尾对照
@@ -84,3 +88,34 @@
 这里保留聚合报告、实验协议、配置和支撑代码。内网路径、主机名及调度配置用占位符替换，报告省略部分内部标识；涉及这些占位符的补充脚本须改用本地设置。未发布模型权重、训练与评测数据、逐样本运行输出、完整日志、盲评底稿或第三方基线源码（未核实再分发许可）；内置 OmniSTEval 保留其原许可。
 
 英中盲审计分修订通过 248 项 CPU 测试。核验入口为 `python3 -m pytest -q tests/test_c2_translation.py` 和 `python3 -m pytest -q tests/`。评审可核对 c、l 的计分归宿、共同可判分母和按 talk 配对的区间。
+
+## 2026-12-16 第一批执行
+
+
+[旧 20 场机制诊断](runs/en_zh_960ms_syncrollback_dev_20261216_r1/STAGE1_ARCHIVE_DIAGNOSTICS.md)覆盖五组对齐头、46 句重叠窗口、固定历史下的四级覆盖规则和 30 个空轮。旧存档缺少块内 Ch1，本轮按冻结 Whisper 与 C2 在 CPU 上补算，并报告它与原切点记录的数值差异。逐句映射、音频、注意力矩阵和盲审键留在受控区。[公开汇总校验脚本](runs/en_zh_960ms_syncrollback_dev_20261216_r1/verify_archive_summary.py)只读取随包的汇总和排名表。
+
+## 2026-12-16 第二批实现
+
+[源侧双人回填](runs/en_zh_960ms_syncrollback_dev_20261216_r1/SOURCE_REVIEW_STATUS.md)和两份补表已核验，修复后的 40 场共 921 词、325 个非末轮切点。见[本次修订与验证](runs/en_zh_960ms_syncrollback_dev_20261216_r1/MIXED_CUT_RECEIPTS.md)。
+
+[在线语义覆盖实现状态](runs/en_zh_960ms_syncrollback_dev_20261216_r1/STAGE2_IMPLEMENTATION.md)描述三种策略入口、严格 Readback 行核验、首步停止概率、KV 源帧映射及 CoverageState 账本。[关卡一和 910B 冒烟收据](runs/en_zh_960ms_syncrollback_dev_20261216_r1/GATE1_AND_910B_SMOKE.md)记录分步重算 L1、可信 Ch0 拆段对照、离线/在线 120 轮一致性、CPU 全套测试及 Ascend 910B3 三条样本技术冒烟。冒烟不是质量评估或六臂实验。五轮合成收据及两阶段盲审约定见[合成收据](tests/synthetic_coverage_receipts.json)和[D_dev 标注协议](runs/en_zh_960ms_syncrollback_dev_20261216_r1/DDEV_CANDIDATE.md)。
+
+[候选集隔离汇总](runs/en_zh_960ms_syncrollback_dev_20261216_r1/split_audit_candidate_public.json)覆盖短窗和第二版微调集、C2 训练/标定/锁定开发集、旧 35、128 talk、旧声学 60、混合选头 1,541、旧 AlignAtt 20、pilot_200 及 confirm50 保护并集，talk 交集全为零。源侧共同意见已归档。五折均按锚点下限回退到 0.5，协议已冻结。40 场已完成解码和整句评分，见[实收预算与整句结果](runs/en_zh_960ms_syncrollback_dev_20261216_r1/DECODE_AND_QUALITY.md)。
+
+## 验证与下一步
+
+独立评审快照上的 CPU 测试命令为：
+
+~~~bash
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 TORCH_DEVICE_BACKEND_AUTOLOAD=0 python3 -B -m pytest -p no:cacheprovider -q tests/
+~~~
+
+九套冻结解码覆盖英中 40 场，计分和 [P0 日志诊断](runs/en_zh_960ms_syncrollback_dev_20261216_r1/P0_DIAGNOSIS_RESULTS.md)已完成。[补充核账](runs/en_zh_960ms_syncrollback_dev_20261216_r1/P0_SUPPLEMENT.md)记录扩展区间和截断分支，[跨轮首步 EOS 表](runs/en_zh_960ms_syncrollback_dev_20261216_r1/P0_CROSS_TURN_EOS.md)列出 285 个后续非末轮切点的分层分母。历史快照的 283 项 CPU 测试与三条 910B 冒烟详见此前记录。
+
+### 共同评议与空停核账
+
+两批共同判断均已接收。前缀盲审锁定 51 项，完整信息共同复核 45 项。114 条恢复与双译记录按录音、切点和实际历史对齐。六次截断均推迟了有据内容，全部下一轮补回。另有六条抽中的不安全完整臂草稿未拦截。当前结论只限所审样本。
+
+[第一步核账](runs/en_zh_960ms_syncrollback_dev_20261216_r1/P0_EVENT_AUDIT.md)复用九臂冻结日志，核对 48 段空停及 285 个转移。请评审判断是否暂缓开放段左扩限制，优先检查底座和音频历史。若要补证，请先确认可用的因果前词边界定义。第二步单变量配对解码待共同决定。
+
+受控区运行 sha256sum --strict --check P0_3_SHA256SUMS 校验本次交付。48 段的原有 768 格与收据一致，补入的五列已用实际输入区间复核。工作簿、逐例译文和录音由协调人保管。

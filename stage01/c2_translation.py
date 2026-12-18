@@ -44,13 +44,17 @@ def audit_translation(record: dict, turns: list[dict], arm: str, quotas=None) ->
     if policy in {"fixed_holdback", "pre_decode_fixed"} and (quotas is None or len(quotas) != len(ledger["cuts"])):
         raise ValueError("Unscheduled fixed arm")
     for i, turn in enumerate(turns):
-        s = turn["num_audio_frames_in_turn"]
+        s = turn.get("encoder_valid_frames", turn["num_audio_frames_in_turn"])
+        draft = turn.get("llm_draft_frames", s)
         r = turn["planned_retain_frames"]
         origin = max(0, turn["raw_slice_start_sample"] - 240000)
         start = turn["raw_slice_start_sample"] - origin
         n = max(1, round((turn["end_sample"] - origin) / FRAME) - start // FRAME)
         if (turn["policy"] != policy or turn["encoder_start_sample"] != origin
-                or turn["whisper_left_context"] != start or s != n
+                or turn["whisper_left_context"] != start or s != n or draft < turn["actual_resubmitted_old_frames"]
+                or (arm.startswith("pre_decode_") and (
+                    turn["llm_draft_start_sample"] != turn["raw_slice_start_sample"]
+                    or turn["llm_draft_end_sample"] != turn["raw_slice_start_sample"] + draft * FRAME))
                 or turn["rounding_samples"] != origin + start + s*FRAME - turn["end_sample"]
                 or turn["is_final_turn"] != turn["end_of_speech_prompt"]
                 or turn["committed_audio_frames"] != (s if arm == "repeat" else s-r) or not 0 <= r <= min(CAP,s)

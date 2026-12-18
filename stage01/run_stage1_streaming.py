@@ -24,6 +24,7 @@ Outputs inside `--output-dir`:
 from __future__ import annotations
 
 import argparse
+from hashlib import sha256
 import json
 import logging
 import sys
@@ -39,12 +40,14 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from proposed_modules.backbone_simulsense import WhisperQwenSTModel  # noqa: E402
+from proposed_modules.coverage_state import AudioColumnMap, CoverageState, LEGACY_K8  # noqa: E402
 from proposed_modules.device_compat import (  # noqa: E402
     peak_memory_gb,
     resolve_device,
     synchronize_device,
 )
 from proposed_modules.fast_doa_observer import (  # noqa: E402
+    commit_flags, coordinate_semantic_turn,
     FastDOAObserver,
     coordinate_text_commit_and_tail_retention,
 )
@@ -59,6 +62,7 @@ from proposed_modules.word_completeness_probe import (  # noqa: E402
 from stage01.stage1_sharding import partition_records, summarize_stage1_run  # noqa: E402
 from stage01.train_probe import load_wav_segment  # noqa: E402
 from stage01.causal_boundaries import CAP, CHUNK, FRAME, acoustic_plan, reference_cut
+from stage01.ddev_review import resolve_ddev_run_config
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +101,21 @@ def compute_actual_mean_resubmitted_frames(audit_jsonl: str | Path) -> float:
     return _actual_mean_resubmitted_frames(audit_rows)
 
 
+SEMANTIC_POLICIES = {"semantic_only", "sync_holdback_no_trunc", "sync_rollback_full"}
+
+
+def _decoded_parts(tokenizer, token_ids):
+    parts = [""]
+    for end in range(1, len(token_ids)+1):
+        try:
+            current = tokenizer.decode(token_ids[:end], skip_special_tokens=True,
+                                       clean_up_tokenization_spaces=False)
+        except TypeError:
+            current = tokenizer.decode(token_ids[:end], skip_special_tokens=True)
+        parts.append(current)
+    return parts
+
+
 def _split_emission_units(text: str, tgt_lang: str) -> List[str]:
     if not text:
         return []
@@ -125,6 +144,10 @@ def stream_single_utterance(
     mfa_error: Optional[str] = None,
     fixed_quotas: Optional[Sequence[int]] = None,
     probe_trigger: float = 0.5,
+    empty_policy: str = "E0",
+    tau_commit: float = .5,
+    tau_hes: Optional[float] = None,
+    coverage_options: Optional[dict] = None,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
     """Run one full streaming utterance/talk and return `(omnisteval_instance, turn_audit_rows)`."""
     sr = model.sample_rate
@@ -134,12 +157,13 @@ def stream_single_utterance(
     if fixed_quotas is not None:
         if (policy not in {"fixed_holdback", "repeated_input", "pre_decode_fixed"}
                 or len(fixed_quotas) != max(0, (total_samples - 1) // chunk_samples)
-                or any(not 0 <= n <= max_retain_frames for n in fixed_quotas)):
+                or any(type(n) is not int or not 0 <= n <= max_retain_frames for n in fixed_quotas)):
             raise ValueError("Invalid predetermined fixed quotas")
     pre_decode = policy in {"pre_decode_c2", "pre_decode_fixed", "pre_decode_mfa"}
     online = policy in {"probe_only", "repeated_input_c2", "pre_decode_c2"}
     if not 0 <= probe_trigger <= 1 or (not online and probe_trigger != 0.5):
         raise ValueError("Invalid probe trigger or policy")
+    semantic_policy = policy in SEMANTIC_POLICIES
     independent = online or policy in {"mfa_word_holdback", "pre_decode_fixed", "pre_decode_mfa"}
     if independent:
         if enable_external_tail_truncation or observer is not None:
@@ -151,6 +175,15 @@ def stream_single_utterance(
         if policy in {'mfa_word_holdback', 'pre_decode_mfa'} and not word_intervals and not mfa_error:
             raise ValueError('Missing MFA input without an exclusion reason')
 
+    if semantic_policy:
+        if policy in {"semantic_only", "sync_holdback_no_trunc"}:
+            enable_external_tail_truncation = False
+        elif not enable_external_tail_truncation:
+            raise ValueError("sync_rollback_full requires draft truncation")
+        if probe is None or observer is None:
+            raise ValueError("SyncRollback policies require C2 and a Readback observer")
+        if (chunk_samples, spf, max_retain_frames) != (CHUNK, FRAME, CAP):
+            raise ValueError("SyncRollback requires 960 ms chunks and a 35-frame cap")
     if policy == "selective_retain" and (probe is None or observer is None):
         raise ValueError("`selective_retain` requires both a probe and an attention observer.")
     if enable_external_tail_truncation and (probe is None or observer is None):
@@ -160,6 +193,7 @@ def stream_single_utterance(
         )
 
     state = model.init_streaming_state(tgt_lang)
+    coverage_state = CoverageState(**(coverage_options or {})) if semantic_policy else None
     fixed_ctrl = (
         FixedBudgetHoldbackController(mean_retain_frames=fixed_mean_frames)
         if policy in {"fixed_holdback", "repeated_input", "pre_decode_fixed"}
@@ -216,8 +250,10 @@ def stream_single_utterance(
         # Run one shared acoustic boundary analysis for truncation and policy diagnostics.
         boundary_info = None
         selection = {}
+        probe_channels = None
         if probe is not None and S > 0 and not (independent and is_final_turn):
             p_b, p_u, p_a = probe.predict_probs(raw_whisper_states)
+            probe_channels = tuple(x[0].detach().float().cpu().numpy() for x in (p_b,p_u,p_a))
             boundary_info = extract_tail_boundary_candidates(
                 p_b[0].cpu(),
                 p_u[0].cpu(),
@@ -245,12 +281,14 @@ def stream_single_utterance(
             preplanned_retain_frames = int(selection["planned"])
             draft_embeds = adapted_embeds[:, :S - preplanned_retain_frames, :]
 
+        source_start_sample = int(received.get("raw_slice_start_sample", cursor-carried_samples))
+        source_frame_start = source_start_sample // spf
+        observe_draft = policy == "selective_retain" or semantic_policy or enable_external_tail_truncation
         draft_out = model.draft_turn(
-            state=state,
-            adapted_speech_embeds=draft_embeds,
-            observer=observer if policy == "selective_retain" or enable_external_tail_truncation else None,
-            max_new_tokens=max_new_tokens,
-            is_final_turn=is_final_turn,
+            state=state, adapted_speech_embeds=draft_embeds,
+            observer=observer if observe_draft else None,
+            max_new_tokens=max_new_tokens, is_final_turn=is_final_turn,
+            source_frame_start=source_frame_start,
         )
         if int(draft_out.num_audio_frames_in_turn) != int(draft_embeds.shape[1]):
             raise ValueError("Draft receipt differs from the acoustic prefix passed to draft_turn")
@@ -258,8 +296,12 @@ def stream_single_utterance(
         # Policy decision: how many draft tokens to commit & how many tail frames to retain
         boundary_decision = None
         has_attention_evidence = draft_out.draft_to_audio_attn is not None
-        if not independent and not is_final_turn and boundary_info is not None:
-            if enable_external_tail_truncation and not has_attention_evidence:
+        observer_abstain = bool(getattr(draft_out, "observer_abstain", False))
+        first_step_stop_prob = float(getattr(draft_out, "first_step_stop_prob", 0.0))
+        sampling_temperature = float(getattr(draft_out, "sampling_temperature", 0.0))
+        effective_external_truncation = enable_external_tail_truncation and not observer_abstain
+        if not independent and not semantic_policy and not is_final_turn and boundary_info is not None:
+            if effective_external_truncation and not has_attention_evidence:
                 raise RuntimeError("Shared external tail truncation requires draft-to-audio attention.")
             attn_mat = (
                 draft_out.draft_to_audio_attn
@@ -271,12 +313,12 @@ def stream_single_utterance(
                 draft_token_probs=draft_out.draft_token_probs,
                 draft_to_audio_attn=attn_mat,
                 boundary_info=boundary_info,
-                allow_external_draft_truncation=enable_external_tail_truncation,
+                allow_external_draft_truncation=effective_external_truncation,
                 stop_reason=draft_out.stop_reason,
                 max_retain_audio_frames=max_retain_frames,
                 clause_flush_silence_frames=clause_flush_silence_frames,
             )
-        if enable_external_tail_truncation and not is_final_turn and boundary_decision is None:
+        if not semantic_policy and effective_external_truncation and not is_final_turn and boundary_decision is None:
             raise RuntimeError("Shared external tail truncation requires per-turn boundary evidence.")
 
         pre_tail_safe_eos = bool(
@@ -284,14 +326,49 @@ def stream_single_utterance(
             and boundary_decision.pre_tail_safe_eos
             and (has_attention_evidence or not draft_out.draft_token_ids)
         )
+        semantic_audit = {}
+        semantic_step3_ids = draft_out.draft_token_ids
+        if semantic_policy:
+            decision_start = time.perf_counter()
+            _, unfinished, activity = probe_channels if probe_channels is not None else ([], [], [])
+            peaks = [x.frame_idx for x in boundary_info.candidates] if boundary_info else []
+            acoustic_frames = int(acoustic_plan(boundary_info, S)["planned"]) if boundary_info else 0
+            maps = [AudioColumnMap(
+                column_start=int(m["column_start"]), column_end=int(m["column_end"]),
+                source_start_frame=m.get("source_start_frame"),
+                source_end_frame=m.get("source_end_frame"),
+                turn_index=int(m.get("turn_index", -1)), version=int(m.get("version", -1)),
+            ) for m in draft_out.audio_column_map]
+            parts = _decoded_parts(model.tokenizer, draft_out.draft_token_ids)
+            readback = (draft_out.draft_to_audio_readback.detach().float().cpu().numpy()
+                        if draft_out.draft_to_audio_readback is not None else None)
+            per_head = (draft_out.per_head_readback.detach().float().cpu().numpy()
+                        if draft_out.per_head_readback is not None else None)
+            semantic_audit = coordinate_semantic_turn(
+                coverage_state, policy=policy, turn_index=turn_idx,
+                source_start=source_frame_start, old_end=cursor//spf, activity=activity,
+                unfinished=unfinished, onsets=peaks, acoustic_frames=acoustic_frames,
+                draft_ids=draft_out.draft_token_ids, probabilities=draft_out.draft_token_probs,
+                parts=parts, readback=readback, per_head=per_head, maps=maps,
+                stop_reason=draft_out.stop_reason.value, first_step_stop_prob=first_step_stop_prob,
+                final=is_final_turn, abstain=observer_abstain, empty_policy=empty_policy,
+                tau_commit=tau_commit, tau_hes=tau_hes, flush_frames=clause_flush_silence_frames)
+            semantic_step3_ids = semantic_audit["accepted_prefix"]
+            semantic_audit.update(actual_resubmitted_old_frames=actual_resubmitted_old_frames,
+                                  sampling_temperature=sampling_temperature,
+                                  audio_column_map=draft_out.audio_column_map,
+                                  decision_ms=1000*(time.perf_counter()-decision_start))
+            selection = semantic_audit["selection"]
+            pre_tail_safe_eos = bool(acoustic_frames and not observer_abstain and not is_final_turn
+                                     and draft_out.stop_reason.value == "eos"
+                                     and not semantic_audit["truncated_suffix"]
+                                     and policy == "sync_rollback_full")
+
         if is_final_turn:
-            accepted_ids = draft_out.draft_token_ids
+            accepted_ids = semantic_step3_ids if semantic_policy else draft_out.draft_token_ids
             planned_retain_frames = 0
             external_rule_truncated = False
             clause_pause_flushed = False
-            immediate_eos_wait = (
-                draft_out.stop_reason.value == "eos" and len(draft_out.draft_token_ids) == 0
-            )
             pre_tail_safe_eos = False
             consumed_frontier = S
         elif independent:
@@ -308,7 +385,6 @@ def stream_single_utterance(
             planned_retain_frames = selection['planned']
             accepted_ids = draft_out.draft_token_ids
             external_rule_truncated = clause_pause_flushed = False
-            immediate_eos_wait = draft_out.stop_reason.value == 'eos' and not accepted_ids
             consumed_frontier = S - planned_retain_frames
         elif policy == "no_retain":
             accepted_count = (
@@ -322,9 +398,6 @@ def stream_single_utterance(
                 boundary_decision and boundary_decision.external_rule_truncated
             )
             clause_pause_flushed = False
-            immediate_eos_wait = (
-                draft_out.stop_reason.value == "eos" and len(draft_out.draft_token_ids) == 0
-            )
             consumed_frontier = S
         elif policy in {"fixed_holdback", "repeated_input"}:
             assert fixed_ctrl is not None
@@ -343,10 +416,13 @@ def stream_single_utterance(
                 boundary_decision and boundary_decision.external_rule_truncated
             )
             clause_pause_flushed = False
-            immediate_eos_wait = (
-                draft_out.stop_reason.value == "eos" and len(draft_out.draft_token_ids) == 0
-            )
             consumed_frontier = max(0, S - planned_retain_frames)
+        elif policy in SEMANTIC_POLICIES:
+            accepted_ids = list(semantic_step3_ids)
+            planned_retain_frames = semantic_audit["R_frames"]
+            external_rule_truncated = bool(semantic_audit["truncated_suffix"])
+            clause_pause_flushed = semantic_audit["clause_pause_flushed"]
+            consumed_frontier = max(0, S-planned_retain_frames)
         elif policy == "selective_retain":
             if boundary_decision is None:
                 raise RuntimeError("`selective_retain` requires per-turn boundary evidence.")
@@ -367,7 +443,6 @@ def stream_single_utterance(
             planned_retain_frames = int(commit_plan.actual_resubmitted_frames)
             external_rule_truncated = boundary_decision.external_rule_truncated
             clause_pause_flushed = boundary_decision.clause_pause_flushed
-            immediate_eos_wait = boundary_decision.immediate_eos_wait
             consumed_frontier = boundary_decision.consumed_audio_frontier
         else:
             raise ValueError(f"Unknown policy: {policy}")
@@ -380,6 +455,8 @@ def stream_single_utterance(
             adapted_speech_embeds=adapted_embeds,
             accepted_token_ids=accepted_ids,
             keep_audio_frames=keep_audio_frames,
+            audio_source_start_sample=source_start_sample,
+            samples_per_frame=spf,
             max_kv_len=max_kv_len,
             **({"is_final_turn": is_final_turn} if getattr(model, "explicit_end_of_speech", False) else {}),
         )
@@ -424,6 +501,7 @@ def stream_single_utterance(
                 "chunk_start_ms": 1000.0 * (cursor / float(sr)),
                 "chunk_end_ms": chunk_end_ms,
                 "num_audio_frames_in_turn": S,
+                "encoder_valid_frames": S,
                 "llm_draft_frames": int(draft_embeds.shape[1]),
                 "llm_draft_start_sample": draft_start_sample,
                 "llm_draft_end_sample": draft_end_sample,
@@ -431,9 +509,15 @@ def stream_single_utterance(
                 "actual_resubmitted_old_frames": actual_resubmitted_old_frames,
                 "planned_retain_frames": int(planned_retain_frames),
                 "committed_audio_frames": int(keep_audio_frames),
+                "keep_audio_frames": int(keep_audio_frames),
+                "first_step_stop_prob": first_step_stop_prob,
+                "sampling_temperature": sampling_temperature,
                 "stop_reason": draft_out.stop_reason.value,
                 "model_emitted_eos": draft_out.stop_reason.value == "eos",
-                "immediate_eos_wait": bool(immediate_eos_wait),
+                **commit_flags(draft_out.stop_reason.value, draft_out.draft_token_ids, accepted_ids),
+                "R_frames": int(planned_retain_frames),
+                "a_frames": semantic_audit.get("a_frames", planned_retain_frames if online else 0),
+                "e_frames": semantic_audit.get("e_frames", 0),
                 "pre_tail_safe_eos": bool(pre_tail_safe_eos),
                 "external_rule_truncated": bool(external_rule_truncated),
                 "clause_pause_flushed": bool(clause_pause_flushed),
@@ -442,9 +526,16 @@ def stream_single_utterance(
                 "last_active_speech_frame": int(last_active_f),
                 "consumed_audio_frontier": int(consumed_frontier),
                 "raw_draft_tokens": len(draft_out.draft_token_ids),
+                "penultimate_closed_risk": semantic_audit.get("penultimate_closed_risk", False),
                 "selection": selection,
                 "raw_draft_ids": list(draft_out.draft_token_ids),
+                "raw_draft": list(draft_out.draft_token_ids),
+                "raw_draft_text": model.tokenizer.decode(
+                    draft_out.draft_token_ids, skip_special_tokens=True),
                 "accepted_ids": list(accepted_ids),
+                "accepted_prefix": list(accepted_ids),
+                "truncated_suffix": list(draft_out.draft_token_ids[len(accepted_ids):]),
+                **({"coverage_state": semantic_audit} if semantic_policy else {}),
                 **received,
                 "received_start_sample": cursor - carried_samples,
                 "new_start_sample": cursor,
@@ -493,6 +584,15 @@ def run_stage1_dataset(
     max_kv_len: Optional[int] = None,
     streaming_prompt_mode: str = "standard",
     probe_trigger: float = 0.5,
+    empty_policy: str = "E0",
+    tau_commit: float = .5,
+    tau_hes: Optional[float] = None,
+    coverage_options: Optional[dict] = None,
+    ddev_parameters_by_id: Optional[Dict[str, Dict[str, Any]]] = None,
+    fixed_quotas_by_id: Optional[Dict[str, Sequence[int]]] = None,
+    frozen_protocol_sha256: Optional[str] = None,
+    fixed_schedule_sha256: Optional[str] = None,
+    fixed_schedule_arm: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Run one full policy over a manifest and write all logs to `output_dir`."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -505,6 +605,11 @@ def run_stage1_dataset(
 
     for idx, rec in enumerate(records):
         utt_id = str(rec.get("id") or rec.get("utt_id") or f"utt_{idx:05d}")
+        parameter_row = ddev_parameters_by_id[utt_id] if ddev_parameters_by_id is not None else None
+        row_tau_commit = float(parameter_row["tau_commit"]) if parameter_row else tau_commit
+        row_coverage_options = (dict(low=parameter_row["low"], high=parameter_row["high"])
+                                if parameter_row else coverage_options)
+        row_fixed_quotas = fixed_quotas_by_id[utt_id] if fixed_quotas_by_id is not None else None
         wav = load_wav_segment(
             rec["wav_path"],
             offset_sec=float(rec.get("offset_sec", 0.0)),
@@ -522,12 +627,22 @@ def run_stage1_dataset(
             max_new_tokens=max_new_tokens,
             probe=probe,
             probe_trigger=probe_trigger,
+            empty_policy=empty_policy, tau_commit=row_tau_commit, tau_hes=tau_hes,
+            coverage_options=row_coverage_options,
             observer=observer,
             fixed_mean_frames=fixed_mean_frames,
             max_retain_frames=max_retain_frames,
             enable_external_tail_truncation=enable_external_tail_truncation,
             max_kv_len=max_kv_len,
+            fixed_quotas=row_fixed_quotas,
         )
+        if parameter_row is not None:
+            planned = [r["R_frames"] for r in audits]
+            actual = [r["actual_resubmitted_old_frames"] for r in audits]
+            if (not planned or planned[-1] or actual != [0] + planned[:-1]
+                    or len(wav) != rec["samples"] or len(audits) != (len(wav)-1)//CHUNK+1
+                    or (row_fixed_quotas is not None and planned[:-1] != list(row_fixed_quotas))):
+                raise ValueError("D_dev old-frame or sample grid mismatch")
         omni_lines.append(json.dumps(inst, ensure_ascii=False))
         for a in audits:
             all_audits.append(a)
@@ -548,6 +663,30 @@ def run_stage1_dataset(
         whisper_left_context_ms=getattr(model, "whisper_left_context_ms", -1),
         whisper_do_normalize=getattr(model, "whisper_do_normalize", False),
     )
+    if ddev_parameters_by_id is not None:
+        if set(ddev_parameters_by_id) != {str(r.get("id") or r.get("utt_id") or "") for r in records}:
+            raise ValueError("Frozen D_dev parameters do not cover the selected manifest shard")
+        summary["frozen_protocol_sha256"] = frozen_protocol_sha256
+        summary["ddev_calibration_folds"] = {
+            str(k): sum(v["fold"] == k for v in ddev_parameters_by_id.values()) for k in range(5)
+        }
+        summary["ddev_parameter_receipts"] = {
+            key: {name: value[name] for name in
+                  ("fold", "low", "high", "tau_commit", "fit_talks_sha256",
+                   "uncalibrated_default_fallback")}
+            for key, value in ddev_parameters_by_id.items()
+        }
+        summary["uncalibrated_default_fallback_count"] = sum(
+            bool(v.get("uncalibrated_default_fallback", False)) for v in ddev_parameters_by_id.values())
+    if fixed_quotas_by_id is not None:
+        if policy != "fixed_holdback" or fixed_schedule_arm is None:
+            raise ValueError("Measured Fixed@* schedules require fixed_holdback and a named dynamic arm")
+        if set(fixed_quotas_by_id) != {str(r.get("id") or r.get("utt_id") or "") for r in records}:
+            raise ValueError("Fixed schedule does not cover the selected manifest shard")
+        summary["fixed_schedule_name"] = "Fixed@" + fixed_schedule_arm
+        summary["fixed_schedule_sha256"] = fixed_schedule_sha256
+        summary["fixed_schedule_planned_old_frames"] = sum(
+            int(value) for quotas in fixed_quotas_by_id.values() for value in quotas)
     (output_dir / "run_summary.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
     )
@@ -566,8 +705,19 @@ def main() -> None:
     parser.add_argument(
         "--policy",
         required=True,
-        choices=["no_retain", "repeated_input", "fixed_holdback", "selective_retain", "probe_only", "mfa_word_holdback", "repeated_input_c2"],
+        choices=["no_retain", "repeated_input", "fixed_holdback", "selective_retain", "probe_only",
+                 "mfa_word_holdback", "repeated_input_c2", "semantic_only",
+                 "sync_holdback_no_trunc", "sync_rollback_full"],
     )
+    parser.add_argument("--empty-policy", choices=["E0", "E1", "E2"], default="E0")
+    parser.add_argument("--tau-commit", type=float, default=.5)
+    parser.add_argument("--tau-hes", type=float)
+    parser.add_argument("--frozen-protocol-json", default="")
+    parser.add_argument("--protocol-sha256", default="")
+    parser.add_argument("--fixed-schedules-json", default="")
+    parser.add_argument("--fixed-schedules-sha256", default="")
+    parser.add_argument("--fixed-schedule-arm", choices=["probe_only", "semantic_only",
+                       "sync_holdback_no_trunc", "sync_rollback_full"], default="")
     parser.add_argument("--probe-trigger", type=float, default=0.5)
     parser.add_argument("--probe-ckpt", default="")
     parser.add_argument("--heads-json", default="")
@@ -605,6 +755,78 @@ def main() -> None:
     if args.num_shards <= 0 or not 0 <= args.shard_idx < args.num_shards:
         parser.error("require num-shards > 0 and 0 <= shard-idx < num-shards")
 
+    records = [
+        json.loads(ln)
+        for ln in Path(args.manifest_jsonl).read_text(encoding="utf-8").splitlines()
+        if ln.strip()
+    ]
+    if args.max_samples > 0:
+        records = records[: args.max_samples]
+
+    ddev_parameters_by_id = fixed_quotas_by_id = None
+    protocol_hash = schedule_hash = None
+    if args.frozen_protocol_json:
+        if not args.protocol_sha256:
+            parser.error("--frozen-protocol-json requires --protocol-sha256")
+        protocol_path = Path(args.frozen_protocol_json)
+        payload = protocol_path.read_bytes()
+        protocol_hash = sha256(payload).hexdigest()
+        if protocol_hash != args.protocol_sha256:
+            parser.error("Frozen protocol SHA-256 does not match --protocol-sha256")
+        protocol = json.loads(payload)
+        pins = protocol["inputs"]
+        if (sha256(Path(args.manifest_jsonl).read_bytes()).hexdigest() != pins["candidate"]
+                or args.max_samples or args.match_budget_from or args.max_kv_len or args.heads_json
+                or args.tgt_lang != "zh" or args.empty_policy != "E0" or args.chunk_ms != 960
+                or args.max_retain_frames != 35 or args.probe_trigger != .5 or args.max_new_tokens != 48
+                or args.whisper_left_context_ms != 15000 or args.whisper_padding_mask
+                or not args.whisper_do_normalize or not args.explicit_end_of_speech
+                or args.streaming_prompt_mode != "standard" or args.multiturn_adapter_dir
+                or protocol["head_group"] != "Legacy-K8" or protocol["empty_turn_policy"] != "E0"
+                or protocol["chunk_frames"] != 48 or protocol["max_tail_frames"] != 35
+                or args.policy not in SEMANTIC_POLICIES | {"no_retain", "fixed_holdback", "probe_only"}):
+            parser.error("D_dev manifest or execution settings differ from the frozen protocol")
+        ckpt = Path(args.joint_sft_checkpoint)/"checkpoint.json"
+        if not ckpt.is_file() or sha256(ckpt.read_bytes()).hexdigest() != pins["short_window_step500"]:
+            parser.error("Invalid short window checkpoint")
+        if args.policy in SEMANTIC_POLICIES or args.policy == "probe_only":
+            if not args.probe_ckpt or sha256(Path(args.probe_ckpt).read_bytes()).hexdigest() != pins["c2_weights"]:
+                parser.error("Invalid C2 checkpoint")
+        if args.policy == "sync_rollback_full" and args.disable_external_truncation:
+            parser.error("Full policy requires truncation")
+        args.disable_external_truncation = args.policy != "sync_rollback_full"
+        if (args.policy == "fixed_holdback") != bool(args.fixed_schedules_json):
+            parser.error("Fixed@* requires a named measured schedule")
+        fixed_schedule = None
+        if args.fixed_schedules_json:
+            if not args.fixed_schedule_arm:
+                parser.error("--fixed-schedules-json requires --fixed-schedule-arm")
+            schedule_path = Path(args.fixed_schedules_json)
+            payload = schedule_path.read_bytes()
+            schedule_hash = sha256(payload).hexdigest()
+            if args.fixed_schedules_sha256 != schedule_hash:
+                parser.error("Fixed schedule SHA-256 mismatch")
+            fixed_schedule = json.loads(payload)
+            if args.policy != "fixed_holdback":
+                parser.error("Measured Fixed@* schedules require --policy fixed_holdback")
+        elif args.fixed_schedule_arm or args.fixed_schedules_sha256:
+            parser.error("--fixed-schedule-arm requires --fixed-schedules-json")
+        try:
+            ddev_parameters_by_id, fixed_quotas_by_id = resolve_ddev_run_config(
+                records, protocol, fixed_schedule=fixed_schedule,
+                fixed_schedule_arm=args.fixed_schedule_arm or None)
+        except (KeyError, TypeError, ValueError) as exc:
+            parser.error(f"Invalid frozen D_dev run inputs: {exc}")
+    elif args.protocol_sha256 or args.fixed_schedules_json or args.fixed_schedule_arm or args.fixed_schedules_sha256:
+        parser.error("D_dev parameters and Fixed@* budgets require --frozen-protocol-json")
+
+    records = partition_records(records, args.shard_idx, args.num_shards)
+    if ddev_parameters_by_id is not None:
+        ids = {r["id"] for r in records}
+        ddev_parameters_by_id = {k: ddev_parameters_by_id[k] for k in ids}
+        if fixed_quotas_by_id is not None:
+            fixed_quotas_by_id = {k: fixed_quotas_by_id[k] for k in ids}
+
     dev = resolve_device(args.device)
     model = WhisperQwenSTModel.from_simulsense_dir(
         whisper_path=args.whisper_path,
@@ -624,7 +846,7 @@ def main() -> None:
     observer = (
         FastDOAObserver(load_selected_heads(args.heads_json))
         if args.heads_json
-        else None
+        else FastDOAObserver(LEGACY_K8) if args.policy in SEMANTIC_POLICIES else None
     )
 
     fixed_mean = args.fixed_mean_frames
@@ -634,15 +856,6 @@ def main() -> None:
             "Auto-matched fixed_holdback target budget to selective_retain actual LLM-input mean: %.2f frames",
             fixed_mean,
         )
-
-    records = [
-        json.loads(ln)
-        for ln in Path(args.manifest_jsonl).read_text(encoding="utf-8").splitlines()
-        if ln.strip()
-    ]
-    if args.max_samples > 0:
-        records = records[: args.max_samples]
-    records = partition_records(records, args.shard_idx, args.num_shards)
 
     summary = run_stage1_dataset(
         model=model,
@@ -656,10 +869,16 @@ def main() -> None:
         observer=observer,
         fixed_mean_frames=fixed_mean,
         probe_trigger=args.probe_trigger,
+        empty_policy=args.empty_policy, tau_commit=args.tau_commit, tau_hes=args.tau_hes,
         max_retain_frames=args.max_retain_frames,
         enable_external_tail_truncation=not args.disable_external_truncation,
         max_kv_len=args.max_kv_len if args.max_kv_len > 0 else None,
         streaming_prompt_mode=args.streaming_prompt_mode,
+        ddev_parameters_by_id=ddev_parameters_by_id,
+        fixed_quotas_by_id=fixed_quotas_by_id,
+        frozen_protocol_sha256=protocol_hash,
+        fixed_schedule_sha256=schedule_hash,
+        fixed_schedule_arm=args.fixed_schedule_arm or None,
     )
     summary["shard_idx"] = args.shard_idx
     summary["num_shards"] = args.num_shards

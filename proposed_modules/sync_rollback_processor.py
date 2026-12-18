@@ -39,6 +39,9 @@ class TurnKVSpan:
     turn_start: int
     audio_span: tuple[int, int]
     text_span: tuple[int, int]
+    source_frame_span: tuple[int, int] | None = None
+    source_turn_index: int | None = None
+    source_version: int | None = None
 
 
 class FixedBudgetHoldbackController:
@@ -229,7 +232,10 @@ def prune_raw_kv_audio_drop_text_keep(
         new_a = (cursor, cursor + a_len)
         new_t = (cursor + a_len, cursor + a_len + t_len)
         remapped_recent_turns.append(
-            TurnKVSpan(turn_start=cursor, audio_span=new_a, text_span=new_t)
+            TurnKVSpan(turn_start=cursor, audio_span=new_a, text_span=new_t,
+                       source_frame_span=span.source_frame_span,
+                       source_turn_index=span.source_turn_index,
+                       source_version=span.source_version)
         )
         cursor += t_e - a_s
 

@@ -3,14 +3,22 @@ from paired_matrix import audit, root, load, analysis
 
 
 def test_contrasts():
-    stats = load(root/'paired_matrix.json')
-    assert analysis() == stats
+    frozen = load(root/'paired_matrix.json')
+    stats = analysis()
+    # The original matrix stores wrong as an event, not a sentence-final outcome.
+    from copy import deepcopy
+    comparable = deepcopy(stats)
+    for group in comparable.values():
+        for item in group['stats'].values():
+            for key in ('final_correct', 'final_wrong', 'final_missed', 'first_wrong', 'n_scorable', 'unknown'):
+                del item[key]
+    assert comparable == frozen
     refs,table,summary = audit()
     for group in stats:
         g = stats[group]
         for arm, item in g['stats'].items():
-            assert item['timely'] + item['rescued'] == item['final'] + item['lost'] + item['conflict']
-            assert item['final'] + item['miss'] + item['wrong'] == g['n']
+            assert item['final_correct'] + item['final_wrong'] + item['final_missed'] == item['n_scorable'] == g['n']
+            assert item['first_wrong'] == item['wrong'] and item['final_correct'] == item['final']
         arms = [('c2','zero'), ('c2','fixed'), ('c2','repeat'), ('tight','fixed_tight')]
         for a,b in arms:
             for metric in ('timely','final','xl'):

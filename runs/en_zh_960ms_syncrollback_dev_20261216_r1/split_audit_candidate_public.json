@@ -1,0 +1,80 @@
+{
+  "candidate_rows": 40,
+  "candidate_talks": 40,
+  "duration_bins": {
+    "short": 20,
+    "long": 20
+  },
+  "overlap_all": 0,
+  "overlap_counts": {
+    "confirm50_and_protected_union": 0,
+    "mixed_window_overlap_talks": 0,
+    "c2_actual_train": 0,
+    "c2_actual_dev": 0,
+    "short_window_finetune": 0,
+    "sft_v2_finetune": 0,
+    "probe_train": 0,
+    "probe_calibration": 0,
+    "c2_locked_dev": 0,
+    "old_35": 0,
+    "old_128": 0,
+    "old_60": 0,
+    "mixed_1541": 0,
+    "old_20": 0,
+    "pilot_200": 0
+  },
+  "confirm50_sealed": true,
+  "confirm50_manifest_read": false,
+  "six_arm_admission": false,
+  "protocol_frozen": false,
+  "status": "returns_verified_joint_confirmation_pending",
+  "candidate_manifest_sha256": "f37ad2aeaa6b710a7331bfdff67613605640447f5c67e4ba1420cc4fd8e2cbf7",
+  "c2_pool_talks": [
+    1846,
+    205
+  ],
+  "talk_folds": [
+    8,
+    8,
+    8,
+    8,
+    8
+  ],
+  "source_forms_returned": [
+    40,
+    40
+  ],
+  "audio_window_quarantined": 2,
+  "source_cases_accepted_pending_adjudication": 40,
+  "replacement_forms_pending": [
+    0,
+    0
+  ],
+  "replacement_forms_returned": [
+    2,
+    2
+  ],
+  "pr5_blind_forms_returned": [
+    798,
+    798
+  ],
+  "source_form_sizes_original": [
+    915,
+    325
+  ],
+  "replacement_form_sizes": [
+    42,
+    15
+  ],
+  "source_form_sizes_repaired": [
+    921,
+    325
+  ],
+  "nonfinal_cut_counts": [
+    310,
+    5,
+    10
+  ],
+  "verified_return_hashes": 6,
+  "next_gate": "joint decisions and held-out calibration"
+}

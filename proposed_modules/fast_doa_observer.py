@@ -365,83 +365,131 @@ def coordinate_text_commit_and_tail_retention(
 
 
 class FastDOAObserver:
-    """Lightweight GQA-aware Q/K slice observer compatible with SDPA and `qwen3_raw_kv`."""
+    """Observe exact post-token Readback rows and source-mapped audio KV spans."""
 
     def __init__(self, selected_heads: Sequence[tuple[int, int]]) -> None:
         if not selected_heads:
             raise ValueError("selected_heads must contain at least one (layer_idx, head_idx) pair.")
-        self.selected_heads: list[tuple[int, int]] = [(int(l), int(h)) for l, h in selected_heads]
+        self.selected_heads = [(int(layer), int(head)) for layer, head in selected_heads]
         self.heads_by_layer: dict[int, list[int]] = {}
-        for layer_idx, head_idx in self.selected_heads:
-            self.heads_by_layer.setdefault(layer_idx, []).append(head_idx)
-
-        self._audio_start: int = 0
-        self._audio_end: int = 0
+        for layer, head in self.selected_heads:
+            self.heads_by_layer.setdefault(layer, []).append(head)
+        self._audio_start = 0
+        self._audio_end = 0
+        self._audio_spans: list[dict[str, int | None]] = []
         self._step_head_attns: dict[tuple[int, int], list[Tensor]] = {}
-        self._active: bool = False
+        self.observer_abstain = False
+        self._active = False
 
-    def start_turn(self, audio_start_pos: int, audio_end_pos: int) -> None:
+    def start_turn(self, audio_start_pos: int, audio_end_pos: int, *,
+                   audio_spans: Sequence[dict[str, int | None]] | None = None) -> None:
         if audio_end_pos <= audio_start_pos:
             raise ValueError(f"Invalid audio span [{audio_start_pos}, {audio_end_pos}).")
-        self._audio_start = int(audio_start_pos)
-        self._audio_end = int(audio_end_pos)
+        self._audio_start, self._audio_end = int(audio_start_pos), int(audio_end_pos)
+        self._audio_spans = list(audio_spans or [{
+            "kv_start": int(audio_start_pos), "kv_end": int(audio_end_pos),
+            "source_start_frame": None, "source_end_frame": None,
+            "turn_index": -1, "version": -1,
+        }])
         self._step_head_attns = {pair: [] for pair in self.selected_heads}
+        self.observer_abstain = False
         self._active = True
 
     def stop_turn(self) -> None:
         self._active = False
 
     @torch.no_grad()
-    def record_rotated_qk(
-        self,
-        layer_idx: int,
-        query_states: Tensor,
-        key_states: Tensor,
-        scaling: float | None = None,
-    ) -> None:
+    def record_rotated_qk(self, layer_idx: int, query_states: Tensor, key_states: Tensor,
+                          scaling: float | None = None) -> None:
         if not self._active or layer_idx not in self.heads_by_layer:
             return
-        if self._audio_end > key_states.size(2):
-            return
+        q_heads, kv_heads = int(query_states.size(1)), int(key_states.size(1))
+        if q_heads % kv_heads:
+            raise ValueError(f"Incompatible GQA heads: H_q={q_heads}, H_kv={kv_heads}.")
+        q = query_states[:1, :, -1:, :]
+        group = q_heads // kv_heads
+        scale = float(scaling) if scaling is not None else 1.0/math.sqrt(int(query_states.size(-1)))
+        expected = sum(int(span["kv_end"])-int(span["kv_start"]) for span in self._audio_spans)
+        for head in self.heads_by_layer[layer_idx]:
+            kv_head = head//group
+            # Outer decoder autocast can downcast matmul despite explicit float inputs.
+            with torch.amp.autocast(device_type=q.device.type, enabled=False):
+                logits = torch.matmul(q[0, head].float(), key_states[0, kv_head].float().T)*scale
+                probs = torch.softmax(logits, dim=-1).squeeze(0)
+            parts = []
+            for span in self._audio_spans:
+                lo, hi = int(span["kv_start"]), int(span["kv_end"])
+                if 0 <= lo < hi <= probs.numel():
+                    parts.append(probs[lo:hi])
+            audio = torch.cat(parts) if parts else probs[:0]
+            if audio.numel() != expected:
+                self.observer_abstain = True
+                audio = torch.zeros(expected, device=probs.device, dtype=probs.dtype)
+            self._step_head_attns[(layer_idx, head)].append(audio.detach())
 
-        q_last = query_states[:1, :, -1:, :]
-        num_q_heads = int(query_states.size(1))
-        num_kv_heads = int(key_states.size(1))
-        if num_q_heads % num_kv_heads != 0:
-            raise ValueError(f"Incompatible GQA heads: H_q={num_q_heads}, H_kv={num_kv_heads}.")
-        kv_group_size = num_q_heads // num_kv_heads
-        scale = float(scaling) if scaling is not None else 1.0 / math.sqrt(int(query_states.size(-1)))
+    def _mapped_spans(self) -> list[dict[str, int | None]]:
+        out, column = [], 0
+        for span in self._audio_spans:
+            lo, hi = max(0,int(span["kv_start"])), min(int(span["kv_end"]),self._audio_end)
+            if hi <= lo:
+                continue
+            source_start, source_end = span.get("source_start_frame"), span.get("source_end_frame")
+            if source_start is not None and source_end is not None:
+                source_start = int(source_start)+(lo-int(span["kv_start"]))
+                source_end = source_start+(hi-lo)
+            width = hi-lo
+            out.append(dict(kv_start=lo,kv_end=hi,column_start=column,column_end=column+width,
+                            source_start_frame=source_start,source_end_frame=source_end,
+                            turn_index=int(span.get("turn_index",-1)),
+                            version=int(span.get("version",-1))))
+            column += width
+        return out
 
-        for q_head in self.heads_by_layer[layer_idx]:
-            kv_head = q_head // kv_group_size
-            q_vec = q_last[0, q_head].float()
-            k_all = key_states[0, kv_head].float()
-            full_logits = torch.matmul(q_vec, k_all.transpose(0, 1)) * scale
-            full_probs = torch.softmax(full_logits, dim=-1).squeeze(0)
-            audio_probs = full_probs[self._audio_start : self._audio_end].detach()
-            self._step_head_attns[(layer_idx, q_head)].append(audio_probs)
+    def _collect_exact(self, n: int) -> tuple[Tensor, Tensor, list[dict[str, int | None]]]:
+        current_len = max(0,self._audio_end-self._audio_start)
+        maps = self._mapped_spans()
+        total = sum(int(x["column_end"])-int(x["column_start"]) for x in maps)
+        zero_current = torch.zeros((max(0,n),current_len),dtype=torch.float32)
+        zero_heads = torch.zeros((len(self.selected_heads),max(0,n),total),dtype=torch.float32)
+        if self.observer_abstain or n < 0 or current_len <= 0:
+            self.observer_abstain = True
+            return zero_current, zero_heads, []
+        expected = n+1
+        rows=[]
+        for pair in self.selected_heads:
+            steps=self._step_head_attns.get(pair,[])
+            if len(steps) != expected:
+                self.observer_abstain=True
+                return zero_current,zero_heads,[]
+            if n:
+                rows.append(torch.stack(steps[1:n+1],dim=0))
+        if n == 0:
+            per_head=zero_heads
+        else:
+            try:
+                per_head=torch.stack(rows,dim=0)
+            except RuntimeError:
+                self.observer_abstain=True
+                return zero_current,zero_heads,[]
+        current=zero_current
+        current_map=next((x for x in maps if x["kv_start"]==self._audio_start
+                          and x["kv_end"]==self._audio_end),None)
+        if current_map is None:
+            self.observer_abstain=True
+            return zero_current,zero_heads,[]
+        mean=per_head.mean(0)
+        current=mean[:,int(current_map["column_start"]):int(current_map["column_end"])]
+        return current,per_head,maps
 
     def collect_draft_to_audio_attention(self, num_generated_tokens: int) -> Tensor:
-        audio_len = max(0, self._audio_end - self._audio_start)
-        if num_generated_tokens <= 0 or audio_len <= 0:
-            return torch.empty((0, audio_len), dtype=torch.float32)
+        current,_,_=self._collect_exact(num_generated_tokens)
+        return current
 
-        per_head_mats: list[Tensor] = []
-        for pair in self.selected_heads:
-            steps = self._step_head_attns.get(pair, [])
-            if not steps:
-                continue
-            usable = steps[:num_generated_tokens]
-            mat = torch.stack(usable, dim=0)
-            if mat.size(0) < num_generated_tokens:
-                pad_rows = mat[-1:].expand(num_generated_tokens - mat.size(0), -1)
-                mat = torch.cat([mat, pad_rows], dim=0)
-            per_head_mats.append(mat)
-
-        if not per_head_mats:
-            return torch.zeros((num_generated_tokens, audio_len), dtype=torch.float32)
-
-        return torch.stack(per_head_mats, dim=0).mean(dim=0)
+    def collect_draft_readback(self, num_generated_tokens: int):
+        _,per_head,maps=self._collect_exact(num_generated_tokens)
+        if self.observer_abstain:
+            return torch.zeros((max(0,num_generated_tokens),0)),per_head,[]
+        return per_head.mean(0),per_head,maps
 
 
 def calibrate_top_alignment_heads(
@@ -472,3 +520,158 @@ def calibrate_top_alignment_heads(
     scores /= max(1, num_tokens)
     flat_top = torch.topk(scores.reshape(-1), k=min(top_k, num_layers * num_heads)).indices.tolist()
     return [(idx // num_heads, idx % num_heads) for idx in flat_top]
+
+
+def commit_flags(stop_reason: str, raw_draft, accepted) -> dict[str, bool]:
+    """Keep the model's stop action separate from the user's visible turn."""
+    return dict(immediate_eos_wait=stop_reason == "eos" and len(raw_draft) == 0,
+                all_draft_truncated=len(raw_draft) > 0 and len(accepted) == 0,
+                empty_committed_turn=len(accepted) == 0)
+
+
+def _risk_suffix(state, words, candidates, end, acoustic, probs, tau_commit, flush):
+    """Peel two adjacent risk intervals without ever skipping an accepted unit.
+
+    A budget edge partitions draft risk only. It never establishes a permanent
+    boundary or counts as evidence of coverage in the acoustic ledger.
+    """
+    m = len(probs)
+    evidence = []
+    if not candidates or flush or not words:
+        return m, evidence, False
+
+    def covered(a, b):
+        return any(c.state == "COVERED" and c.start_frame <= a and c.end_frame >= b
+                   for c in state.cells.values())
+
+    def check(word, a, b, reason):
+        share = float(word.distribution[a:b].sum())
+        p = min(probs[i] for i in word.indices)
+        anchored = bool(word.weight and a <= word.peak < b and share >= .35)
+        return dict(rows=list(word.indices), peak=word.peak, interval=[a, b],
+                    mass=word.audio_mass, mad=word.mad, share=share, min_prob=p,
+                    reliable=bool(word.weight), reason=reason,
+                    risky=anchored and (reason == "OPEN_TAIL" or p < tau_commit))
+
+    tail = candidates[-1]
+    a, b = tail.start_frame, tail.end_frame
+    remaining = len(words)
+    if acoustic:
+        boundary = max(a, end-min(acoustic, 35))
+        while remaining:
+            item = check(words[remaining-1], boundary, end, "OPEN_TAIL")
+            evidence.append(item)
+            if not item["risky"]:
+                break
+            m = item["rows"][0]
+            remaining -= 1
+        if boundary > a:
+            b = min(b, boundary)
+        elif len(candidates) > 1:
+            left = candidates[-2]
+            a, b = left.start_frame, left.end_frame
+        else:
+            return m, evidence, False
+
+    if end-a <= 35 and a < b and not covered(a, b):
+        while remaining:
+            item = check(words[remaining-1], a, b, "closed_uncertain")
+            evidence.append(item)
+            if not item["risky"]:
+                break
+            m = item["rows"][0]
+            remaining -= 1
+
+    diagnostic = False
+    if not acoustic and len(candidates) > 1 and remaining:
+        left = candidates[-2]
+        a, b = left.start_frame, left.end_frame
+        if end-a <= 35 and not covered(a, b):
+            diagnostic = check(words[remaining-1], a, b, "closed_uncertain")["risky"]
+    return m, evidence, diagnostic
+
+
+def coordinate_semantic_turn(
+    state, *, policy, turn_index, source_start, old_end, activity, unfinished, onsets,
+    acoustic_frames, draft_ids, probabilities, parts, readback, per_head, maps,
+    stop_reason, first_step_stop_prob, final=False, abstain=False,
+    empty_policy="E0", tau_commit=.5, tau_hes=None, flush_frames=30,
+):
+    """One causal transition for both saved Readback replay and live streaming."""
+    from .coverage_state import CandidateWordSpan, budget, empty_extension, online_segments, units
+
+    if policy not in {"semantic_only", "sync_holdback_no_trunc", "sync_rollback_full"}:
+        raise ValueError("Unknown semantic policy")
+    if empty_policy not in ("E0", "E1", "E2") or not 0 <= tau_commit <= 1:
+        raise ValueError("Invalid semantic configuration")
+    if empty_policy == "E2" and (tau_hes is None or not 0 <= tau_hes <= 1):
+        raise ValueError("E2 requires a calibrated hesitation threshold")
+    n, size = len(draft_ids), len(activity)
+    if len(probabilities) != n or len(parts) != n+1 or not all(0 <= p <= 1 for p in probabilities):
+        raise ValueError("Invalid token evidence")
+    end = source_start + size
+    half = bool(size and unfinished[-1] >= .5)
+    flush = not half and size >= flush_frames and max(activity[-flush_frames:]) < .5
+    prior = dict(cells=state.snapshot(), committed_text=list(state.committed_text),
+                 semantic_status=state.semantic_status)
+    # Splice the re-encoded tail once. A chunk boundary by itself cannot close
+    # a continuous voiced segment. Keep prior edge/onset information at the seam.
+    if source_start > len(state.activity) or source_start < 0:
+        raise ValueError("Non-contiguous source timeline")
+    vad = state.activity[:source_start] + list(activity)
+    edge = state.unfinished[:source_start] + list(unfinished)
+    peaks = {t for t in state.onsets if t < source_start} | {source_start+i for i in onsets}
+    candidates = [CandidateWordSpan(a, b, opened)
+                  for a, b, opened in online_segments(vad, peaks, edge)]
+    # A cut in a half word with a weak final Ch2 frame still gets the C2 guard.
+    audio, _ = state._mapped_audio(readback, per_head, maps, n)
+    abstain = abstain or audio is None
+    m, risk, penultimate = n, [], False
+    if not final and n and not abstain and policy == "sync_rollback_full":
+        words = units(audio, parts, state.low, state.high, merge_cosine=state.merge_cosine)
+        m, risk, penultimate = _risk_suffix(state, words, candidates, end, acoustic_frames,
+                               probabilities, tau_commit, flush)
+    accepted = list(draft_ids[:m])
+    changes = [(source_start, old_end)] if source_start < old_end else []
+    pieces = [y[len(x):] if y.startswith(x) else y[len(x.rstrip("�")):]
+              for x, y in zip(parts, parts[1:])]
+    update = state.update_from_readback(
+        turn_index=turn_index, draft_token_ids=draft_ids, accepted_token_ids=accepted,
+        token_texts=pieces, decoded_parts=parts, readback=readback, per_head_readback=per_head,
+        column_maps=maps, candidates=candidates, reencoded_intervals=changes,
+        observer_abstain=abstain, global_segments=True)
+    state.activity, state.unfinished, state.onsets = vad, edge, peaks
+    total, gaps = state.suggested_tail(end, max_frames=min(size, 35),
+                                      flush_silence_frames=flush_frames) if end else (0, [])
+    reason = "uncovered_suffix"
+    if final or flush:
+        total = 0
+        reason = "final" if final else "flush"
+    elif not n:
+        # E0 is a model-empty turn. A rejected draft still needs a re-listen.
+        total, reason = 0, "E0"
+        if empty_policy == "E1" or (empty_policy == "E2" and 1-first_step_stop_prob >= tau_hes):
+            local = [(max(0, a-source_start), b-source_start, status)
+                     for a, b, status in state.intervals() if b > source_start]
+            total, reason = empty_extension(local, activity, set(onsets), half)
+        elif empty_policy == "E2":
+            reason = "below_hesitation_threshold"
+    elif abstain:
+        total, reason = 0, "observer_abstain"
+    elif m < n:
+        hits = [item for item in risk if item["risky"]]
+        total = max(total, end-min(item["interval"][0] for item in hits))
+        reason = hits[-1]["reason"]
+    a = 0 if policy == "semantic_only" or final or flush else acoustic_frames
+    a, e, r = budget(a, total, size)
+    return dict(raw_draft=list(draft_ids), accepted_prefix=accepted, truncated_suffix=list(draft_ids[m:]),
+                a_frames=a, e_frames=e, R_frames=r, keep_audio_frames=size-r,
+                selection=dict(a=a, e=e, total=r, suggested_total=total, interior_gap=gaps,
+                               reasons=(list(dict.fromkeys(x["reason"] for x in hits)) if m < n else [reason]),
+                               empty_policy=empty_policy),
+                clause_pause_flushed=bool(flush and not final), semantic_status="UNKNOWN",
+                history_snapshot=prior, coverage_update=update, interior_gap=gaps,
+                coverage_state=dict(cells=state.snapshot(), committed_text=list(state.committed_text),
+                                    semantic_status="UNKNOWN"),
+                risk_evidence=risk, penultimate_closed_risk=penultimate, anticipation_used=False, first_step_stop_prob=first_step_stop_prob,
+                **commit_flags(stop_reason, draft_ids, accepted))
