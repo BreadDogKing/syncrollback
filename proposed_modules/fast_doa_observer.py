@@ -633,7 +633,8 @@ def _risk_suffix_v3(state, words, candidates, end, acoustic, probs, tau_commit, 
     m = len(probs)
     evidence = []
     details = dict(new_checks=[], particle_lookback=[], anchor_checks=[],
-                   probability_checks=[], conflict_abstentions=[], actual_truncations=[])
+                   probability_checks=[], conflict_abstentions=[],
+                   unreachable_prewindow_risks=[], actual_truncations=[])
     if not candidates or flush or not words:
         return m, evidence, False, details
 
@@ -727,9 +728,8 @@ def _risk_suffix_v3(state, words, candidates, end, acoustic, probs, tau_commit, 
                                     core_risky=core_item["risky"], action="truncate_suffix"
                                     if core_item["risky"] else "keep_boundary")
                     details["particle_lookback"].append(lookback)
-                    if core_item["risky"]:
-                        if (a < end-35 and core_item["outside_window_share"] >= .35
-                                and core_item["full_segment_danger"]):
+                    if a < end-35 and core_item["outside_window_share"] >= .35:
+                        if core_item["risky"] and core_item["full_segment_danger"]:
                             details["conflict_abstentions"].append(dict(
                                 rows=core_item["rows"], text=core_item["text"],
                                 scan_interval=core_item["scan_interval"],
@@ -740,13 +740,25 @@ def _risk_suffix_v3(state, words, candidates, end, acoustic, probs, tau_commit, 
                                 original_candidate_interval=[a, b],
                                 action="keep_existing_right_truncation"))
                             break
+                        if not core_item["risky"] and core_item["full_segment_danger"]:
+                            details["unreachable_prewindow_risks"].append(dict(
+                                rows=core_item["rows"], text=core_item["text"],
+                                scan_interval=core_item["scan_interval"],
+                                total_outside_window_share=core_item["total_outside_window_share"],
+                                original_segment_outside_window_share=core_item["outside_window_share"],
+                                original_segment_window_share=core_item["full_segment_share"]-
+                                    core_item["outside_window_share"],
+                                original_candidate_interval=[a, b],
+                                reason="full_segment_danger_peak_outside_visible_window"))
+                    if core_item["risky"]:
                         evidence.append(core_item)
                         m = core_item["rows"][0]
                         remaining -= 2
                         continue
+                    break
             item = check(word, scan_start, b, "closed_uncertain", windowed=True, full_start=a)
-            outside_conflict = (a < end-35 and item["outside_window_share"] >= .35
-                                and item["full_segment_danger"])
+            outside_overlap = a < end-35 and item["outside_window_share"] >= .35
+            outside_conflict = outside_overlap and item["risky"] and item["full_segment_danger"]
             if outside_conflict:
                 details["conflict_abstentions"].append(dict(
                     rows=item["rows"], text=item["text"], scan_interval=item["scan_interval"],
@@ -756,6 +768,15 @@ def _risk_suffix_v3(state, words, candidates, end, acoustic, probs, tau_commit, 
                         item["outside_window_share"],
                     original_candidate_interval=[a, b], action="keep_existing_right_truncation"))
                 break
+            if outside_overlap and not item["risky"] and item["full_segment_danger"]:
+                details["unreachable_prewindow_risks"].append(dict(
+                    rows=item["rows"], text=item["text"], scan_interval=item["scan_interval"],
+                    total_outside_window_share=item["total_outside_window_share"],
+                    original_segment_outside_window_share=item["outside_window_share"],
+                    original_segment_window_share=item["full_segment_share"]-
+                        item["outside_window_share"],
+                    original_candidate_interval=[a, b],
+                    reason="full_segment_danger_peak_outside_visible_window"))
             evidence.append(item)
             if not item["risky"]:
                 break
@@ -860,10 +881,11 @@ def coordinate_semantic_turn(
     retention = dict(R0=r, R1=r, R2=r, R=r, split_applied=False,
                      split_peak=None, protected_length=a, budget_J=None,
                      selected_unit_peak=None)
+    v3_conflict_abstained = bool(scan_details.get("conflict_abstentions"))
     split_guard = (policy in versioned_policies and not final and not flush and n > 0
                    and not abstain and m == n and bool(state.history))
     peak = source_start + max(onsets) if onsets and not acoustic_fallback else None
-    if split_guard and peak is not None:
+    if split_guard and peak is not None and not v3_conflict_abstained:
         split_total, split_applied = _split_tail_total(
             state, candidates, end, peak, min(size, 35), flush, flush_frames)
         if split_applied:
