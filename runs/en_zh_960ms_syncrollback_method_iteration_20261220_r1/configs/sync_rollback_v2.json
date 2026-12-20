@@ -1,0 +1,32 @@
+{
+  "base_protocol_sha256": "270b0e3ba325cb7757b245ca2368253bccefeb32a4f639d8bc49619e80d05cc7",
+  "execution": {
+    "chunk_ms": 960,
+    "empty_policy": "E0",
+    "explicit_end_of_speech": true,
+    "head_group": "Legacy-K8",
+    "max_new_tokens": 48,
+    "max_retain_frames": 35,
+    "streaming_prompt_mode": "standard",
+    "tau_commit": 0.5,
+    "tgt_lang": "zh",
+    "whisper_do_normalize": true,
+    "whisper_left_context_ms": 15000,
+    "whisper_padding_mask": false
+  },
+  "method": "apply V1 split, then partially preserve the tail using the rightmost accepted reliable Unit peak in J",
+  "persistent_update": "one update from the actually accepted prefix using the unsplit candidate segments",
+  "pinned_inputs": {
+    "c2_weights": "d4fd81beea661129d51a3a4f0eedc8a763e4adcf3fd4ce4a132b7395bd4a155b",
+    "candidate_manifest": "f37ad2aeaa6b710a7331bfdff67613605640447f5c67e4ba1420cc4fd8e2cbf7",
+    "short_window_step500": "1efea1e71a0326430945e33d952e34422b02e7bd1d74e108600aae5d3bd7f9b4"
+  },
+  "policy": "sync_rollback_v2",
+  "retention": "R2=min(R0,max(L,R1,T-p-1)) under the frozen eligibility conditions",
+  "training": {
+    "confirm50": "sealed",
+    "enabled": false,
+    "pilot_200": "sealed"
+  },
+  "version": "V2"
+}
