@@ -24,7 +24,7 @@ Talk-paired 2000 resample intervals are in `paired_contrasts_2000.json`. The sen
 
 The paired V2 minus original full estimates were +0.587 sentence BLEU with 95% CI [−0.122, +1.385], +0.445 chrF with CI [−0.111, +1.071], and −0.523 XCOMET-XL with CI [−2.058, +0.958]. CA-LAAL differed by −10.3 ms with CI [−222.6, +240.6]. V2 minus Fixed@V2 was +0.620 sentence BLEU with CI [−1.294, +2.386], +0.207 chrF with CI [−1.379, +1.631], −2.692 XCOMET-XL with CI [−6.405, +0.705], and +446.7 ms CA-LAAL with CI [+264.5, +647.2].
 
-V3 made 32 actual truncations. Its dynamic BLEU, chrF and XCOMET-XL point estimates were below both the original full arm and Fixed@V3. At one tail scan the merged Unit “尖锐” had minimum generation probability 0.326616, peak 257 and closed window share 0.872351. The decoder accepted “作品带来一种” and truncated “尖锐的”. A human target label is still needed to classify the semantic effect.
+V3 made 32 actual truncations. Its dynamic BLEU, chrF and XCOMET-XL point estimates were below both the original full arm and Fixed@V3. A logged tail scan recorded a minimum generation probability of 0.326616, peak 257 and closed-window share 0.872351 before truncating the suffix. The target-specific effect remains subject to human confirmation.
 
 V1/V2/V3 do not establish a stable quality and latency gain. V1 and V2 remain experimental implementations with mixed point estimates. I recommend withdrawing V3 because its translation scores fell below the original and matched Fixed controls while it truncated 32 suffixes. Stop adding further rules on this 40 talk set.
 
