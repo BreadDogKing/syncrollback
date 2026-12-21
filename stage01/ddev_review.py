@@ -11,11 +11,20 @@ import wave
 
 from stage01.causal_boundaries import fixed_quota
 
+SUPPORTED_DYNAMIC_ARMS = (
+    "probe_only", "semantic_only", "sync_holdback_no_trunc", "sync_rollback_full",
+    "sync_rollback_v1", "sync_rollback_v2", "sync_rollback_v3",
+)
+
 
 def fixed_schedules(receipts, groups, *, seed=20261216):
     """Derive separate schedules from actual next-turn receipts including the last turn."""
     result = {}
-    for arm in ("probe_only", "semantic_only", "sync_holdback_no_trunc", "sync_rollback_full"):
+    if set(receipts) - set(SUPPORTED_DYNAMIC_ARMS):
+        raise ValueError("Unknown dynamic arm in Fixed schedule inputs")
+    for arm in SUPPORTED_DYNAMIC_ARMS:
+        if arm not in receipts:
+            continue
         records = receipts[arm]
         if set(records) != set(groups):
             raise ValueError("Incomplete dynamic arm")
@@ -44,6 +53,22 @@ def fixed_schedules(receipts, groups, *, seed=20261216):
                 raise ValueError("Fixed allocation drift")
         result["Fixed@"+arm] = schedules
     return result
+
+
+def matching_fixed_schedules(candidate, existing):
+    """Return only Fixed tables with identical IDs and every per-cut quota."""
+    if not isinstance(candidate, dict) or not candidate:
+        raise ValueError("Candidate Fixed schedule is empty")
+    if any(not isinstance(row, list) or any(type(value) is not int for value in row)
+           for row in candidate.values()):
+        raise ValueError("Candidate Fixed schedule has invalid rows")
+    matches = []
+    for name, table in existing.items():
+        if not isinstance(table, dict) or set(table) != set(candidate):
+            continue
+        if all(table[key] == candidate[key] for key in candidate):
+            matches.append(name)
+    return sorted(matches)
 
 
 def validate_calibration(folds, records):
@@ -91,8 +116,7 @@ def resolve_ddev_run_config(records, protocol, *, fixed_schedule=None, fixed_sch
 
     quotas_by_id = None
     if fixed_schedule is not None:
-        if fixed_schedule_arm not in {"probe_only", "semantic_only", "sync_holdback_no_trunc",
-                                      "sync_rollback_full"}:
+        if fixed_schedule_arm not in SUPPORTED_DYNAMIC_ARMS:
             raise ValueError("A named dynamic arm is required for Fixed@* schedules")
         name = "Fixed@" + fixed_schedule_arm
         table = fixed_schedule.get(name)
@@ -401,7 +425,7 @@ def fit_commit_folds(folds, anchors, *, minimum=10):
     return tables
 
 
-def schedules_from_runs(root, protocol_path, manifest_path, output):
+def schedules_from_runs(root, protocol_path, manifest_path, output, existing_fixed_path=None):
     """Read the four complete runs and export dedicated schedules in manifest groups."""
     protocol_bytes = Path(protocol_path).read_bytes()
     protocol = json.loads(protocol_bytes)
@@ -411,7 +435,11 @@ def schedules_from_runs(root, protocol_path, manifest_path, output):
     records = [json.loads(line) for line in manifest.splitlines()]
     groups = {r["id"]: protocol["difficulty_groups"][r["talk"]] for r in records}
     tables = {}
-    for arm in ("probe_only", "semantic_only", "sync_holdback_no_trunc", "sync_rollback_full"):
+    arms = [arm for arm in SUPPORTED_DYNAMIC_ARMS if (Path(root)/arm).is_dir()]
+    required = {"probe_only", "sync_rollback_full"}
+    if not required.issubset(arms):
+        raise ValueError("Missing baseline dynamic run for Fixed schedule generation")
+    for arm in arms:
         folder = Path(root)/arm
         summary = json.loads((folder/"run_summary.json").read_text())
         if summary["frozen_protocol_sha256"] != sha256(protocol_bytes).hexdigest() or summary["policy"] != arm:
@@ -433,6 +461,12 @@ def schedules_from_runs(root, protocol_path, manifest_path, output):
     schedules = fixed_schedules(tables, groups, seed=protocol["fixed_seed"])
     with Path(output).open("x") as f:
         json.dump(schedules, f, sort_keys=True)
+    if existing_fixed_path:
+        existing = json.loads(Path(existing_fixed_path).read_text())
+        matches = {name: matching_fixed_schedules(table, existing)
+                   for name, table in schedules.items()}
+        report = Path(output).with_name("fixed_schedule_reuse_check.json")
+        report.write_text(json.dumps(matches, ensure_ascii=False, indent=2) + "\n")
     return sha256(Path(output).read_bytes()).hexdigest()
 
 
@@ -441,5 +475,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Allocate four measured Fixed schedules")
     for name in ("root", "protocol", "manifest", "output"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--existing-fixed-schedules", type=Path)
     args = parser.parse_args()
-    print(schedules_from_runs(args.root, args.protocol, args.manifest, args.output))
+    print(schedules_from_runs(args.root, args.protocol, args.manifest, args.output,
+                              existing_fixed_path=args.existing_fixed_schedules))

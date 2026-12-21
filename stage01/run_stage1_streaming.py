@@ -101,7 +101,10 @@ def compute_actual_mean_resubmitted_frames(audit_jsonl: str | Path) -> float:
     return _actual_mean_resubmitted_frames(audit_rows)
 
 
-SEMANTIC_POLICIES = {"semantic_only", "sync_holdback_no_trunc", "sync_rollback_full"}
+ROLLBACK_POLICIES = {"sync_rollback_full", "sync_rollback_v1", "sync_rollback_v2",
+                     "sync_rollback_v3"}
+SEMANTIC_POLICIES = {"semantic_only", "sync_holdback_no_trunc"} | ROLLBACK_POLICIES
+VERSIONED_POLICIES = {"sync_rollback_v1", "sync_rollback_v2", "sync_rollback_v3"}
 
 
 def _decoded_parts(tokenizer, token_ids):
@@ -179,7 +182,7 @@ def stream_single_utterance(
         if policy in {"semantic_only", "sync_holdback_no_trunc"}:
             enable_external_tail_truncation = False
         elif not enable_external_tail_truncation:
-            raise ValueError("sync_rollback_full requires draft truncation")
+            raise ValueError(f"{policy} requires draft truncation")
         if probe is None or observer is None:
             raise ValueError("SyncRollback policies require C2 and a Readback observer")
         if (chunk_samples, spf, max_retain_frames) != (CHUNK, FRAME, CAP):
@@ -332,7 +335,9 @@ def stream_single_utterance(
             decision_start = time.perf_counter()
             _, unfinished, activity = probe_channels if probe_channels is not None else ([], [], [])
             peaks = [x.frame_idx for x in boundary_info.candidates] if boundary_info else []
-            acoustic_frames = int(acoustic_plan(boundary_info, S)["planned"]) if boundary_info else 0
+            acoustic_selection = acoustic_plan(boundary_info, S) if boundary_info else {
+                "planned": 0, "fallback": False}
+            acoustic_frames = int(acoustic_selection["planned"])
             maps = [AudioColumnMap(
                 column_start=int(m["column_start"]), column_end=int(m["column_end"]),
                 source_start_frame=m.get("source_start_frame"),
@@ -351,6 +356,7 @@ def stream_single_utterance(
                 draft_ids=draft_out.draft_token_ids, probabilities=draft_out.draft_token_probs,
                 parts=parts, readback=readback, per_head=per_head, maps=maps,
                 stop_reason=draft_out.stop_reason.value, first_step_stop_prob=first_step_stop_prob,
+                acoustic_fallback=bool(acoustic_selection["fallback"]),
                 final=is_final_turn, abstain=observer_abstain, empty_policy=empty_policy,
                 tau_commit=tau_commit, tau_hes=tau_hes, flush_frames=clause_flush_silence_frames)
             semantic_step3_ids = semantic_audit["accepted_prefix"]
@@ -362,7 +368,7 @@ def stream_single_utterance(
             pre_tail_safe_eos = bool(acoustic_frames and not observer_abstain and not is_final_turn
                                      and draft_out.stop_reason.value == "eos"
                                      and not semantic_audit["truncated_suffix"]
-                                     and policy == "sync_rollback_full")
+                                     and policy in ROLLBACK_POLICIES)
 
         if is_final_turn:
             accepted_ids = semantic_step3_ids if semantic_policy else draft_out.draft_token_ids
@@ -593,6 +599,7 @@ def run_stage1_dataset(
     frozen_protocol_sha256: Optional[str] = None,
     fixed_schedule_sha256: Optional[str] = None,
     fixed_schedule_arm: Optional[str] = None,
+    exploration_config_bytes: Optional[bytes] = None,
 ) -> Dict[str, Any]:
     """Run one full policy over a manifest and write all logs to `output_dir`."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -678,6 +685,12 @@ def run_stage1_dataset(
         }
         summary["uncalibrated_default_fallback_count"] = sum(
             bool(v.get("uncalibrated_default_fallback", False)) for v in ddev_parameters_by_id.values())
+    if exploration_config_bytes is not None:
+        config_hash = sha256(exploration_config_bytes).hexdigest()
+        summary["exploration_config_sha256"] = config_hash
+        (output_dir / "exploration_config.json").write_bytes(exploration_config_bytes)
+        (output_dir / "exploration_config.json.sha256").write_text(
+            f"{config_hash}  exploration_config.json\n", encoding="utf-8")
     if fixed_quotas_by_id is not None:
         if policy != "fixed_holdback" or fixed_schedule_arm is None:
             raise ValueError("Measured Fixed@* schedules require fixed_holdback and a named dynamic arm")
@@ -707,7 +720,8 @@ def main() -> None:
         required=True,
         choices=["no_retain", "repeated_input", "fixed_holdback", "selective_retain", "probe_only",
                  "mfa_word_holdback", "repeated_input_c2", "semantic_only",
-                 "sync_holdback_no_trunc", "sync_rollback_full"],
+                 "sync_holdback_no_trunc", "sync_rollback_full", "sync_rollback_v1",
+                 "sync_rollback_v2", "sync_rollback_v3"],
     )
     parser.add_argument("--empty-policy", choices=["E0", "E1", "E2"], default="E0")
     parser.add_argument("--tau-commit", type=float, default=.5)
@@ -717,7 +731,10 @@ def main() -> None:
     parser.add_argument("--fixed-schedules-json", default="")
     parser.add_argument("--fixed-schedules-sha256", default="")
     parser.add_argument("--fixed-schedule-arm", choices=["probe_only", "semantic_only",
-                       "sync_holdback_no_trunc", "sync_rollback_full"], default="")
+                       "sync_holdback_no_trunc", "sync_rollback_full", "sync_rollback_v1",
+                       "sync_rollback_v2", "sync_rollback_v3"], default="")
+    parser.add_argument("--exploration-config-json", default="")
+    parser.add_argument("--exploration-config-sha256", default="")
     parser.add_argument("--probe-trigger", type=float, default=0.5)
     parser.add_argument("--probe-ckpt", default="")
     parser.add_argument("--heads-json", default="")
@@ -749,6 +766,19 @@ def main() -> None:
     parser.add_argument("--whisper-do-normalize", action="store_true")
     args = parser.parse_args()
 
+    exploration_config_bytes = None
+    if args.exploration_config_json or args.exploration_config_sha256:
+        if not args.exploration_config_json or not args.exploration_config_sha256:
+            parser.error("Exploration config requires both its path and SHA-256")
+        exploration_config_bytes = Path(args.exploration_config_json).read_bytes()
+        if sha256(exploration_config_bytes).hexdigest() != args.exploration_config_sha256:
+            parser.error("Exploration config SHA-256 mismatch")
+        exploration_config = json.loads(exploration_config_bytes)
+        if exploration_config.get("policy") != args.policy:
+            parser.error("Exploration config policy does not match this run")
+    elif args.policy in VERSIONED_POLICIES:
+        parser.error("Versioned rollback policies require a hashed exploration config")
+
     if args.joint_sft_checkpoint:
         sys.modules.setdefault("bitsandbytes", None)
 
@@ -775,6 +805,30 @@ def main() -> None:
             parser.error("Frozen protocol SHA-256 does not match --protocol-sha256")
         protocol = json.loads(payload)
         pins = protocol["inputs"]
+        if args.policy in VERSIONED_POLICIES:
+            config_inputs = exploration_config.get("pinned_inputs", {})
+            config_execution = exploration_config.get("execution", {})
+            if (exploration_config.get("base_protocol_sha256") != protocol_hash
+                    or config_inputs != {
+                        "short_window_step500": pins["short_window_step500"],
+                        "c2_weights": pins["c2_weights"],
+                        "candidate_manifest": pins["candidate"],
+                    }
+                    or config_execution.get("chunk_ms") != args.chunk_ms
+                    or config_execution.get("whisper_left_context_ms") != args.whisper_left_context_ms
+                    or config_execution.get("whisper_do_normalize") != args.whisper_do_normalize
+                    or config_execution.get("whisper_padding_mask") != args.whisper_padding_mask
+                    or config_execution.get("streaming_prompt_mode") != args.streaming_prompt_mode
+                    or config_execution.get("explicit_end_of_speech") != args.explicit_end_of_speech
+                    or config_execution.get("empty_policy") != args.empty_policy
+                    or config_execution.get("max_retain_frames") != args.max_retain_frames
+                    or config_execution.get("max_new_tokens") != args.max_new_tokens
+                    or config_execution.get("tgt_lang") != args.tgt_lang
+                    or config_execution.get("head_group") != protocol["head_group"]
+                    or config_execution.get("tau_commit") != .5
+                    or any(row.get("tau_commit") != .5
+                           for row in protocol["fold_calibration"].values())):
+                parser.error("Exploration config does not match the frozen D_dev settings")
         if (sha256(Path(args.manifest_jsonl).read_bytes()).hexdigest() != pins["candidate"]
                 or args.max_samples or args.match_budget_from or args.max_kv_len or args.heads_json
                 or args.tgt_lang != "zh" or args.empty_policy != "E0" or args.chunk_ms != 960
@@ -792,9 +846,9 @@ def main() -> None:
         if args.policy in SEMANTIC_POLICIES or args.policy == "probe_only":
             if not args.probe_ckpt or sha256(Path(args.probe_ckpt).read_bytes()).hexdigest() != pins["c2_weights"]:
                 parser.error("Invalid C2 checkpoint")
-        if args.policy == "sync_rollback_full" and args.disable_external_truncation:
+        if args.policy in ROLLBACK_POLICIES and args.disable_external_truncation:
             parser.error("Full policy requires truncation")
-        args.disable_external_truncation = args.policy != "sync_rollback_full"
+        args.disable_external_truncation = args.policy not in ROLLBACK_POLICIES
         if (args.policy == "fixed_holdback") != bool(args.fixed_schedules_json):
             parser.error("Fixed@* requires a named measured schedule")
         fixed_schedule = None
@@ -819,6 +873,8 @@ def main() -> None:
             parser.error(f"Invalid frozen D_dev run inputs: {exc}")
     elif args.protocol_sha256 or args.fixed_schedules_json or args.fixed_schedule_arm or args.fixed_schedules_sha256:
         parser.error("D_dev parameters and Fixed@* budgets require --frozen-protocol-json")
+    elif args.policy in VERSIONED_POLICIES:
+        parser.error("Versioned rollback policies require the frozen D_dev protocol")
 
     records = partition_records(records, args.shard_idx, args.num_shards)
     if ddev_parameters_by_id is not None:
@@ -879,6 +935,7 @@ def main() -> None:
         frozen_protocol_sha256=protocol_hash,
         fixed_schedule_sha256=schedule_hash,
         fixed_schedule_arm=args.fixed_schedule_arm or None,
+        exploration_config_bytes=exploration_config_bytes,
     )
     summary["shard_idx"] = args.shard_idx
     summary["num_shards"] = args.num_shards

@@ -591,16 +591,224 @@ def _risk_suffix(state, words, candidates, end, acoustic, probs, tau_commit, flu
     return m, evidence, diagnostic
 
 
+def _unit_text(unit, parts):
+    if not unit.indices:
+        return ""
+    first, last = min(unit.indices), max(unit.indices) + 1
+    before, after = parts[first], parts[last]
+    return after[len(before):] if after.startswith(before) else after
+
+
+def _split_tail_total(state, candidates, end, peak, max_frames, flush, flush_frames):
+    """Read the accepted history once and score a temporary split of its open tail."""
+    from .coverage_state import evaluate_span, suffix
+
+    spans = [(item.start_frame, item.end_frame, item.open_tail) for item in candidates]
+    if not spans or not spans[-1][2]:
+        return min(max_frames, state.suggested_tail(end, max_frames=max_frames)[0]), False
+    start, stop, _ = spans[-1]
+    if not start < peak < stop:
+        return min(max_frames, state.suggested_tail(end, max_frames=max_frames)[0]), False
+
+    spans[-1:] = [(start, peak, False), (peak, stop, True)]
+    history = tuple((tuple(batch), tuple(changes))
+                    for batch, changes, *_ in state.history)
+    states = []
+    for a, b, opened in spans:
+        status, _, _ = evaluate_span(
+            (a, b, opened), history, soft=True, gamma=state.gamma, e_max=state.e_max,
+            theta_low=state.theta_low, theta_high=state.theta_high)
+        states.append((a, b, status))
+    left, _ = suffix(states, end)
+    total = min(max_frames, max(0, end-left))
+    if states and end-states[-1][1] >= flush_frames:
+        total = 0
+    return total, True
+
+
+def _risk_suffix_v3(state, words, candidates, end, acoustic, probs, tau_commit, flush, parts):
+    """Scan a continuous risky suffix with a 35-frame closed-segment window."""
+    from .coverage_state import suffix
+
+    m = len(probs)
+    evidence = []
+    details = dict(new_checks=[], particle_lookback=[], anchor_checks=[],
+                   probability_checks=[], conflict_abstentions=[],
+                   unreachable_prewindow_risks=[], actual_truncations=[])
+    if not candidates or flush or not words:
+        return m, evidence, False, details
+
+    def covered(a, b):
+        return any(c.state == "COVERED" and c.start_frame <= a and c.end_frame >= b
+                   for c in state.cells.values())
+
+    def check(word, a, b, reason, *, windowed=False, full_start=None):
+        scan_start = max(a, end-35) if windowed else a
+        scan_end = b
+        share = float(word.distribution[max(0, scan_start):max(0, scan_end)].sum())
+        full_start = a if full_start is None else full_start
+        outside_end = min(b, end-35)
+        outside_share = (float(word.distribution[max(0, full_start):max(0, outside_end)].sum())
+                         if full_start < end-35 else 0.0)
+        total_outside_share = float(word.distribution[:max(0, end-35)].sum())
+        full_share = float(word.distribution[max(0, full_start):max(0, b)].sum())
+        p = min(probs[i] for i in word.indices)
+        anchored = bool(word.weight and scan_start <= word.peak < scan_end and share >= .35)
+        full_anchored = bool(word.weight and full_start <= word.peak < b and full_share >= .35)
+        probability_pass = p < tau_commit if reason != "OPEN_TAIL" else None
+        row = dict(rows=list(word.indices), text=_unit_text(word, parts), peak=word.peak,
+                   interval=[a, b], scan_interval=[scan_start, scan_end], mass=word.audio_mass,
+                   mad=word.mad, share=share, full_segment_share=full_share,
+                   outside_window_share=outside_share,
+                   total_outside_window_share=total_outside_share,
+                   min_prob=p, reliable=bool(word.weight), anchored=anchored,
+                   full_segment_danger=full_anchored and probability_pass is True,
+                   probability_pass=probability_pass, reason=reason,
+                   risky=anchored and (reason == "OPEN_TAIL" or probability_pass))
+        details["new_checks"].append(dict(row))
+        details["anchor_checks"].append(dict(rows=row["rows"], text=row["text"],
+            peak=row["peak"], interval=row["scan_interval"], share=share, anchored=anchored))
+        details["probability_checks"].append(dict(rows=row["rows"], text=row["text"],
+            min_prob=p, tau_commit=tau_commit,
+            applied=reason != "OPEN_TAIL", passed=probability_pass))
+        return row
+
+    def can_look_back(particle, core):
+        particle_text = _unit_text(particle, parts)
+        core_text = _unit_text(core, parts)
+        if particle.weight or particle_text not in {"的", "地", "得", "了", "着", "过"}:
+            return False, particle_text, core_text
+        if not particle.indices or not core.indices:
+            return False, particle_text, core_text
+        if max(core.indices)+1 != min(particle.indices) or not core_text:
+            return False, particle_text, core_text
+        punctuation = set("，。！？；：、,.!?;:()（）[]【】\"'“”‘’")
+        if (any(mark in core_text+particle_text for mark in punctuation)
+                or "\n" in core_text+particle_text or "\r" in core_text+particle_text
+                or "\ufffd" in core_text+particle_text):
+            return False, particle_text, core_text
+        return True, particle_text, core_text
+
+    tail = candidates[-1]
+    a, b = tail.start_frame, tail.end_frame
+    remaining = len(words)
+    if acoustic:
+        boundary = max(a, end-min(acoustic, 35))
+        while remaining:
+            item = check(words[remaining-1], boundary, end, "OPEN_TAIL")
+            evidence.append(item)
+            if not item["risky"]:
+                break
+            m = item["rows"][0]
+            remaining -= 1
+        if boundary > a:
+            b = min(b, boundary)
+        elif len(candidates) > 1:
+            left = candidates[-2]
+            a, b = left.start_frame, left.end_frame
+        else:
+            return m, evidence, False, details
+
+    if a < b and b > end-35 and not covered(a, b):
+        scan_start = max(a, end-35)
+        particle_lookback_used = False
+        while remaining:
+            word = words[remaining-1]
+            text = _unit_text(word, parts)
+            if (not word.weight and text in {"的", "地", "得", "了", "着", "过"}
+                    and remaining >= 2 and not particle_lookback_used):
+                core = words[remaining-2]
+                allowed, particle_text, core_text = can_look_back(word, core)
+                if allowed:
+                    particle_lookback_used = True
+                    core_item = check(core, scan_start, b, "particle_core_lookback",
+                                      windowed=True, full_start=a)
+                    lookback = dict(particle=particle_text, particle_rows=list(word.indices),
+                                    core=core_text, core_rows=list(core.indices),
+                                    core_risky=core_item["risky"], action="truncate_suffix"
+                                    if core_item["risky"] else "keep_boundary")
+                    details["particle_lookback"].append(lookback)
+                    if a < end-35 and core_item["outside_window_share"] >= .35:
+                        if core_item["risky"] and core_item["full_segment_danger"]:
+                            details["conflict_abstentions"].append(dict(
+                                rows=core_item["rows"], text=core_item["text"],
+                                scan_interval=core_item["scan_interval"],
+                                total_outside_window_share=core_item["total_outside_window_share"],
+                                original_segment_outside_window_share=core_item["outside_window_share"],
+                                original_segment_window_share=core_item["full_segment_share"]-
+                                    core_item["outside_window_share"],
+                                original_candidate_interval=[a, b],
+                                action="keep_existing_right_truncation"))
+                            break
+                        if not core_item["risky"] and core_item["full_segment_danger"]:
+                            details["unreachable_prewindow_risks"].append(dict(
+                                rows=core_item["rows"], text=core_item["text"],
+                                scan_interval=core_item["scan_interval"],
+                                total_outside_window_share=core_item["total_outside_window_share"],
+                                original_segment_outside_window_share=core_item["outside_window_share"],
+                                original_segment_window_share=core_item["full_segment_share"]-
+                                    core_item["outside_window_share"],
+                                original_candidate_interval=[a, b],
+                                reason="full_segment_danger_peak_outside_visible_window"))
+                    if core_item["risky"]:
+                        evidence.append(core_item)
+                        m = core_item["rows"][0]
+                        remaining -= 2
+                        continue
+                    break
+            item = check(word, scan_start, b, "closed_uncertain", windowed=True, full_start=a)
+            outside_overlap = a < end-35 and item["outside_window_share"] >= .35
+            outside_conflict = outside_overlap and item["risky"] and item["full_segment_danger"]
+            if outside_conflict:
+                details["conflict_abstentions"].append(dict(
+                    rows=item["rows"], text=item["text"], scan_interval=item["scan_interval"],
+                    total_outside_window_share=item["total_outside_window_share"],
+                    original_segment_outside_window_share=item["outside_window_share"],
+                    original_segment_window_share=item["full_segment_share"]-
+                        item["outside_window_share"],
+                    original_candidate_interval=[a, b], action="keep_existing_right_truncation"))
+                break
+            if outside_overlap and not item["risky"] and item["full_segment_danger"]:
+                details["unreachable_prewindow_risks"].append(dict(
+                    rows=item["rows"], text=item["text"], scan_interval=item["scan_interval"],
+                    total_outside_window_share=item["total_outside_window_share"],
+                    original_segment_outside_window_share=item["outside_window_share"],
+                    original_segment_window_share=item["full_segment_share"]-
+                        item["outside_window_share"],
+                    original_candidate_interval=[a, b],
+                    reason="full_segment_danger_peak_outside_visible_window"))
+            evidence.append(item)
+            if not item["risky"]:
+                break
+            m = item["rows"][0]
+            remaining -= 1
+        if m < len(probs):
+            details["actual_truncations"].append(dict(accepted_tokens=m,
+                truncated_tokens=len(probs)-m, interval=[a, b]))
+
+    diagnostic = False
+    if not acoustic and len(candidates) > 1 and remaining:
+        left = candidates[-2]
+        a, b = left.start_frame, left.end_frame
+        if end-a <= 35 and not covered(a, b):
+            diagnostic = check(words[remaining-1], max(a, end-35), b,
+                               "closed_uncertain", windowed=True)["risky"]
+    return m, evidence, diagnostic, details
+
+
 def coordinate_semantic_turn(
     state, *, policy, turn_index, source_start, old_end, activity, unfinished, onsets,
     acoustic_frames, draft_ids, probabilities, parts, readback, per_head, maps,
-    stop_reason, first_step_stop_prob, final=False, abstain=False,
+    stop_reason, first_step_stop_prob, acoustic_fallback=False, final=False, abstain=False,
     empty_policy="E0", tau_commit=.5, tau_hes=None, flush_frames=30,
 ):
     """One causal transition for both saved Readback replay and live streaming."""
     from .coverage_state import CandidateWordSpan, budget, empty_extension, online_segments, units
 
-    if policy not in {"semantic_only", "sync_holdback_no_trunc", "sync_rollback_full"}:
+    rollback_policies = {"sync_rollback_full", "sync_rollback_v1", "sync_rollback_v2",
+                         "sync_rollback_v3"}
+    versioned_policies = {"sync_rollback_v1", "sync_rollback_v2", "sync_rollback_v3"}
+    if policy not in {"semantic_only", "sync_holdback_no_trunc"} | rollback_policies:
         raise ValueError("Unknown semantic policy")
     if empty_policy not in ("E0", "E1", "E2") or not 0 <= tau_commit <= 1:
         raise ValueError("Invalid semantic configuration")
@@ -627,10 +835,16 @@ def coordinate_semantic_turn(
     audio, _ = state._mapped_audio(readback, per_head, maps, n)
     abstain = abstain or audio is None
     m, risk, penultimate = n, [], False
-    if not final and n and not abstain and policy == "sync_rollback_full":
+    scan_details = {}
+    if not final and n and not abstain and policy in rollback_policies:
         words = units(audio, parts, state.low, state.high, merge_cosine=state.merge_cosine)
-        m, risk, penultimate = _risk_suffix(state, words, candidates, end, acoustic_frames,
-                               probabilities, tau_commit, flush)
+        if policy == "sync_rollback_v3":
+            m, risk, penultimate, scan_details = _risk_suffix_v3(
+                state, words, candidates, end, acoustic_frames, probabilities,
+                tau_commit, flush, parts)
+        else:
+            m, risk, penultimate = _risk_suffix(state, words, candidates, end, acoustic_frames,
+                                   probabilities, tau_commit, flush)
     accepted = list(draft_ids[:m])
     changes = [(source_start, old_end)] if source_start < old_end else []
     pieces = [y[len(x):] if y.startswith(x) else y[len(x.rstrip("�")):]
@@ -664,14 +878,47 @@ def coordinate_semantic_turn(
         reason = hits[-1]["reason"]
     a = 0 if policy == "semantic_only" or final or flush else acoustic_frames
     a, e, r = budget(a, total, size)
+    retention = dict(R0=r, R1=r, R2=r, R=r, split_applied=False,
+                     split_peak=None, protected_length=a, budget_J=None,
+                     selected_unit_peak=None)
+    v3_conflict_abstained = bool(scan_details.get("conflict_abstentions"))
+    split_guard = (policy in versioned_policies and not final and not flush and n > 0
+                   and not abstain and m == n and bool(state.history))
+    peak = source_start + max(onsets) if onsets and not acoustic_fallback else None
+    if split_guard and peak is not None and not v3_conflict_abstained:
+        split_total, split_applied = _split_tail_total(
+            state, candidates, end, peak, min(size, 35), flush, flush_frames)
+        if split_applied:
+            _, _, r1 = budget(a, split_total, size)
+            retention.update(R1=r1, split_applied=True, split_peak=peak)
+            if policy == "sync_rollback_v1" and r1 < r:
+                r = r1
+            elif policy in {"sync_rollback_v2", "sync_rollback_v3"} and r1 < r:
+                hits = [item for item in risk if item["risky"]]
+                protected_length = max([a] + [end-item["interval"][0] for item in hits])
+                J = [end-retention["R0"], end-protected_length]
+                accepted_batch = state.history[-1][0]
+                eligible = [unit for unit in accepted_batch
+                            if unit.weight > 0 and J[0] <= unit.peak < J[1]]
+                if eligible:
+                    selected = max(eligible, key=lambda unit: unit.peak)
+                    p = selected.peak
+                    r2 = min(retention["R0"], max(protected_length, r1, end-p-1))
+                    retention.update(R2=r2, protected_length=protected_length, budget_J=J,
+                                     selected_unit_peak=p)
+                    r = r2
+    e = max(0, r-a)
+    retention["R"] = r
     return dict(raw_draft=list(draft_ids), accepted_prefix=accepted, truncated_suffix=list(draft_ids[m:]),
                 a_frames=a, e_frames=e, R_frames=r, keep_audio_frames=size-r,
                 selection=dict(a=a, e=e, total=r, suggested_total=total, interior_gap=gaps,
                                reasons=(list(dict.fromkeys(x["reason"] for x in hits)) if m < n else [reason]),
-                               empty_policy=empty_policy),
+                               empty_policy=empty_policy, retention=retention),
                 clause_pause_flushed=bool(flush and not final), semantic_status="UNKNOWN",
                 history_snapshot=prior, coverage_update=update, interior_gap=gaps,
                 coverage_state=dict(cells=state.snapshot(), committed_text=list(state.committed_text),
                                     semantic_status="UNKNOWN"),
-                risk_evidence=risk, penultimate_closed_risk=penultimate, anticipation_used=False, first_step_stop_prob=first_step_stop_prob,
+                risk_evidence=risk, penultimate_closed_risk=penultimate, anticipation_used=False,
+                first_step_stop_prob=first_step_stop_prob, policy_version=policy,
+                v3_scan=scan_details,
                 **commit_flags(stop_reason, draft_ids, accepted))
