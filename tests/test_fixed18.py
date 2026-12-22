@@ -85,3 +85,52 @@ def test_train_and_reload_fixed18(tmp_path, monkeypatch):
         assert [a["committed_audio_frames"] for a in audits[:2]] == [30, 48]
         assert audits[-1]["is_final_turn"] is True
         assert audits[-1]["end_of_speech_prompt"] is row["natural_end"]
+
+
+def test_single_update_then_replay(tmp_path, monkeypatch):
+    from stage01.check_fixed18_step import update_once
+
+    model = _build_tiny_backbone()
+    other = _build_tiny_backbone()
+    for m in (model, other):
+        for key, value in PROTOCOL.items():
+            setattr(m, key, value)
+    trainer = RetainLoRA(model, rank=16, joint_adapter=True)
+    data = list(_examples())
+    rows = [r for r, _, _, _ in data]
+    plans = {r["id"]: p for r, p, _, _ in data}
+    audio = {r["id"]: (w, t) for r, _, w, t in data}
+
+    def read(row, _model):
+        return audio[row["id"]]
+
+    monkeypatch.setattr("stage01.check_fixed18_step._audio", read)
+    monkeypatch.setattr("stage01.verify_fixed18._audio", read)
+    stats = update_once(trainer, rows, plans, _fingerprints(model))
+    assert stats["optimizer_steps"] == 1
+    for key in ("whisper", "merged_qwen"):
+        assert stats["before"][key] == stats["after"][key]
+    for key in ("speech_adapter", "lora"):
+        assert stats["updates"][key]["changed_tensors"] > 0
+        assert stats["gradients"][key]["max_parameter_grad_l2"] > 0
+    path = tmp_path / "step_1"
+    save_joint_sft_checkpoint(model, path, step=1, manifest_sha256="2" * 64)
+    load_joint_sft_checkpoint(other, path)
+    assert _fingerprints(other) == stats["after"]
+    for row in rows:
+        plan = plans[row["id"]]
+        _require_exact(_fixed_snapshot(model.eval(), None, row, plan), _fixed_snapshot(other, None, row, plan))
+
+
+def test_gradient_check_is_per_group():
+    import torch
+    from stage01.train_sft_v2 import _touched_groups
+
+    a, b = torch.nn.Parameter(torch.ones(1)), torch.nn.Parameter(torch.zeros(1))
+    params = {"lora": [("a", a), ("b", b)]}
+    a.grad, b.grad = torch.zeros_like(a), torch.ones_like(b)
+    assert _touched_groups(params, None)["lora"]["max_parameter_grad_l2"] == 1
+    for val in (0.0, float("nan"), float("inf")):
+        b.grad.fill_(val)
+        with pytest.raises(RuntimeError):
+            _touched_groups(params, None)
