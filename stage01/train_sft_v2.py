@@ -172,6 +172,30 @@ def paired_trainer(model):
     return trainer
 
 
+def _check_frozen(named, frozen):
+    for name, (original, version) in frozen.items():
+        current = named[name]
+        if (current is not original or current.requires_grad or current.grad is not None
+                or current._version != version):
+            raise RuntimeError(f"Frozen parameter changed or obtained gradient: {name}")
+
+
+def _write_entry(ledger, entry, paired, device):
+    groups = entry.get("gradient_groups", {})
+    stop = any(g["persistent_zero_gradient"] or g["persistent_no_change"] for g in groups.values())
+    if stop:
+        entry["halt"] = "GRADIENT_GROUP_REVIEW"
+    ledger.write(json.dumps(entry, allow_nan=False) + "\n")
+    if paired and entry["step"] == 2 and groups:
+        ledger.flush()
+        os.fsync(ledger.fileno())
+        # No rank may start step 3 until all eight ledgers are durable.
+        flag = torch.tensor([int(stop)], device=device, dtype=torch.int32)
+        torch.distributed.all_reduce(flag, op=torch.distributed.ReduceOp.MAX)
+        if flag.item():
+            raise RuntimeError("GRADIENT_GROUP_REVIEW: step 2 recorded, stopping before step 3")
+
+
 def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int) -> None:
     ddp_check = args.mode == "ddp_smoke18"
     smoke = args.mode == "smoke" or ddp_check
@@ -194,6 +218,12 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
         from stage01.paired_preflight import CONTROL, PLANS, STEP0
         if dataset_sha != CONTROL or sha256(args.retain_plan) != PLANS[args.retain_plan_mode]:
             raise ValueError("Unpinned paired input")
+    gate = None
+    if paired and not smoke:
+        from stage01.paired_safety import MILESTONES, PairedGate
+        if not set(MILESTONES).issubset(SAVE_STEPS):
+            raise RuntimeError("Missing mandatory paired checkpoint")
+        gate = PairedGate(args.paired_dir, args.launch_sha, args.retain_plan_mode, args.output_dir, rank)
     max_steps = 1 if smoke else (500 if plans else SAVE_STEPS[-1])
     model = WhisperQwenSTModel.from_simulsense_dir(**model_args)
     trainer = paired_trainer(model) if paired else trainer_type(model, rank=16, joint_adapter=True)
@@ -213,8 +243,8 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
             "lora": [(name, param) for name, param in named.items() if ".lora_" in name],
         }
         before = {name: param.detach().cpu().clone() for name, param in named.items() if param.requires_grad}
-    if smoke:
-        frozen = {name: param._version for name, param in named.items() if not param.requires_grad}
+    if smoke or paired:
+        frozen = {name: (param, param._version) for name, param in named.items() if not param.requires_grad}
     args.output_dir.mkdir(parents=True, exist_ok=True)
     previous = {}
     path = args.output_dir / f"rank_{rank}.jsonl"
@@ -254,26 +284,24 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
                 entry["learning_rate"] = LR if args.mode == "smoke" else _lr(step, cosine_end)
                 for group in optimizer.param_groups:
                     group["lr"] = entry["learning_rate"]
+                if smoke or paired:
+                    _check_frozen(dict(trainer.named_parameters()), frozen)
                 optimizer.step()
                 if diagnostics is not None:
                     previous = changes(named, diagnostics, step, entry["learning_rate"],
                                        optimizer.param_groups[0]["weight_decay"], previous)
                     entry["gradient_groups"] = previous
-                    if any(g["persistent_zero_gradient"] or g["persistent_no_change"] for g in previous.values()):
-                        print(f"GRADIENT_GROUP_REVIEW rank={rank} step={step}", flush=True)
                     diagnostics = None
                 if smoke and not paired:
                     entry["updates"] = _touched_groups(groups, before)
-                if smoke:
-                    if any(named[name].grad is not None or named[name]._version != version
-                           for name, version in frozen.items()):
-                        raise RuntimeError("Frozen base or Whisper obtained gradient or changed")
+                if smoke or paired:
+                    _check_frozen(dict(trainer.named_parameters()), frozen)
                     entry["no_frozen_grad_or_update"] = True
                 if ddp_check:
                     entry["updated_sha"] = _digest((n, p) for n, p in named.items() if p.requires_grad)["sha256"]
                 optimizer.zero_grad(set_to_none=True)
                 print(f"SFT_V2_STEP rank={rank} step={step} rows={index} loss={value:.6f}", flush=True)
-            ledger.write(json.dumps(entry, allow_nan=False) + "\n")
+            _write_entry(ledger, entry, paired, model_args["device"])
             if update and (smoke or step in SAVE_STEPS):
                 torch.distributed.barrier()
                 if rank == 0:
@@ -284,6 +312,11 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
                     elif smoke:
                         torch.save(_snapshot(model.eval(), _short_multiturn(rows)), args.output_dir / "pre_reload.pt")
                 torch.distributed.barrier()
+                if gate is not None and step in MILESTONES:
+                    print(f"PAIRED_WAIT rank={rank} step={step}", flush=True)
+                    digest = gate.wait(step)
+                    torch.distributed.barrier()
+                    print(f"PAIRED_PASS rank={rank} step={step} sha={digest}", flush=True)
     torch.distributed.barrier()
     if rank == 0:
         _write_json(args.output_dir / "training_summary.json", {
@@ -311,6 +344,8 @@ def main() -> None:
     for key in ("manifest", "output-dir", "whisper-path", "qwen-path", "simulsense-dir"):
         parser.add_argument(f"--{key}", required=True, type=Path)
     parser.add_argument("--retain-plan", type=Path)
+    parser.add_argument("--paired-dir", type=Path, help="Shared, fresh two-arm safety directory")
+    parser.add_argument("--launch-sha", help="Externally locked launch.json SHA-256")
     parser.add_argument("--step0", type=Path, help="Pinned archived common initialization for paired training")
     parser.add_argument("--retain-plan-mode", choices=("mixed", "fixed0", "fixed18"), default="mixed")
     args = parser.parse_args()
@@ -318,6 +353,8 @@ def main() -> None:
         parser.error("Fixed schedules require --retain-plan")
     if args.mode == "train" and args.retain_plan_mode in ("fixed0", "fixed18"):
         from stage01.paired_preflight import STEP0
+        if not args.paired_dir or not args.launch_sha:
+            parser.error("Paired training requires --paired-dir and --launch-sha")
         if args.step0 is None or sha256(args.step0 / "checkpoint.json") != STEP0:
             parser.error("Paired training requires the pinned --step0 checkpoint directory")
         init = json.loads((args.step0 / "checkpoint.json").read_text())

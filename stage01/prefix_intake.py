@@ -76,14 +76,23 @@ def prepare(folder: Path, items):
     return record(folder/"custody.json", dict(items=private, utc=now(), packet=digest((folder/"1a.zip").read_bytes())))
 
 
-def lock_and_release(folder: Path, custody_sha: str, returns):
+def lock_and_release(folder: Path, custody_sha: str, returns, *, declarations):
     """Verify two complete, separately signed-off transcription files before creating 1b."""
     custody = json.loads(read_pinned(folder/"custody.json", custody_sha))
     read_pinned(folder/"1a.zip", custody["packet"])
     if len(returns) != 2 or len({r[0] for r in returns}) != 2:
         raise ValueError("Two distinct listener IDs required")
+    if set(declarations) != {r[0] for r in returns}:
+        raise ValueError("Missing listener declarations")
     receipts = []
     for listener, path, pin in returns:
+        declaration = declarations[listener]
+        required = dict(listener=listener, packet=custody["packet"], unseen_full_text=True,
+                        unseen_outputs=True, independent=True, heard_audio=True)
+        if (not isinstance(listener, str) or not listener.strip() or listener.strip() != listener
+                or declaration != required or any(declaration[k] is not True for k in
+                ("unseen_full_text", "unseen_outputs", "independent", "heard_audio"))):
+            raise ValueError("Invalid unexposed listener declaration")
         blob = read_pinned(path, pin)
         rows = list(csv.reader(io.StringIO(blob.decode("utf-8-sig"), newline="")))
         if not listener or not rows or rows[0] != TRANSCRIPT or len(rows) != len(custody["items"])+1:
@@ -91,7 +100,7 @@ def lock_and_release(folder: Path, custody_sha: str, returns):
         for r, x in zip(rows[1:], custody["items"], strict=True):
             if len(r) != 5 or r[:2] != [x["uid"], x["name"]] or not all(t.strip() for t in r[2:]):
                 raise ValueError("Missing transcription, altered layout or reordered row")
-        receipts.append(dict(listener=listener, file_sha=pin, verified_utc=now()))
+        receipts.append(dict(listener=listener, file_sha=pin, declaration=declaration, verified_utc=now()))
     if receipts[0]["file_sha"] == receipts[1]["file_sha"]:
         raise ValueError("Identical returns require an independence review")
     lock = record(folder/"1a.lock.json", dict(previous=custody_sha, returns=receipts, utc=now()))
