@@ -1,5 +1,8 @@
 """Simulated coordination in empty directories with synthetic PCM and no model calls."""
 import time
+import json
+import base64
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -11,11 +14,15 @@ from stage01 import native_session as ns
 from stage01.prefix_intake import validate_declaration
 
 
+LENGTHS = (65440, 193280, 66080, 90880, 99520, 83840, 107840, 103040, 191360, 126880, 80160,
+           96000, 96320, 72000, 107840, 208640, 154400, 206240, 184960, 208640, 115360)
+
+
 def synthetic():
-    return [dict(case=f"A{i:02}", last=n-1, samples=15360*n,
-                 audio=bytes([i, 0])*15360*n, context=b"\x03\x00"*1600,
-                 window=[100, 200], adjacent=[0, 300], trigger="hidden_trigger",
-                 cue="hidden_cue", target="hidden_target") for i, n in enumerate((5, 13, 5, 6, 7, 6, 8, 7, 13, 9, 6, 7, 7, 5, 8, 14, 11, 14, 13, 14, 8), 1)]
+    return [dict(case=f"A{i:02}", last=(n-1)//15360, samples=n,
+                 audio=bytes([i, 0])*n, context=bytes([i, 0])*(n+64000),
+                 window=[32000, n+32000], adjacent=[0, n+64000], trigger="hidden_trigger",
+                 cue="hidden_cue", target="hidden_target") for i, n in enumerate(LENGTHS, 1)]
 
 
 def unpack_lane(folder, lane):
@@ -33,35 +40,58 @@ def unpack_lane(folder, lane):
              unseen_full_text=True, unseen_outputs=True, independent=True, direct_audio_input=True)
     declaration = folder/f"test{lane}.json"
     declaration.write_bytes(ns.encode(d))
+    occupied = folder/f"existing{lane}"
+    occupied.mkdir()
+    with pytest.raises(FileExistsError):
+        ns.run(package, occupied, folder/"no-relay", declaration)
+    assert not (package/".started").exists()
     return package, declaration, meta
 
 
-def answer(folder, unknown):
-    task = ns.decode((folder/"task.json").read_bytes())
-    rows = ns.decode((folder/"blank.json").read_bytes())
-    if task["kind"] == "listen":
-        assert all(set(r) == {"uid", "audio"} for r in task["rows"])
-    for i, row in enumerate(rows):
+def answer(folder, unknown, mapping):
+    raw = (folder/"request.json").read_bytes()
+    binding = ns.decode((folder/"binding.json").read_bytes())
+    contents = ns.decode(raw)["contents"]
+    assert len(contents) == 1 and len(raw) == binding["request_bytes"] <= 8*1024**2
+    parts = contents[0]["parts"]
+    task = ns.decode(parts[0]["text"])
+    media = [base64.b64decode(x["inlineData"]["data"]) for x in parts if "inlineData" in x]
+    assert len(media) == len(task["rows"])*(2 if task["kind"] == "window" else 1)
+    rows = []
+    for i, item in enumerate(task["rows"], binding["start"]):
+        row = dict(uid=item["uid"])
+        if task["kind"] == "listen":
+            assert set(item) == {"uid", "audio"}
         for k, options in task["fields"].items():
             row[k] = "yes" if options else "simulated"
         if task["kind"] == "judge":
             row["rival"] = "no"
-        if task["kind"] == "window" and i < unknown:
+            case, turn = mapping[row["uid"]]
+            if turn == 0:
+                row["legal"] = "unknown" if unknown == 4 and case == "A18" else "no"
+        if task["kind"] == "window" and int(mapping[row["uid"]][0][1:]) > 18:
             row["window_ok"] = "unknown"
-    path = folder/"submit.json"
-    tmp = folder/"draft"
-    tmp.write_bytes(ns.encode(rows))
-    tmp.rename(path)
+        rows.append(row)
+    result = ns.encode(rows)
+    receipt = dict(call_id=uuid.uuid4().hex, mode=ns.MODE, fresh_process=True, direct_audio_input=True,
+                   history_count=0, actual_model=binding["model"], actual_version=binding["model_version"],
+                   answer_sha256=ns.digest(result), binding=binding, transport_bytes=len(raw))
+    ns.send(folder, "submit.json", ns.encode(dict(answer=result.decode(), receipt=receipt)))
+    return binding["end"], len(task["rows"]), len(raw), sum(map(len, media))
 
 
 def exercise(root, unknown):
     folder = root/"custodian"
     pin = ni.issue(synthetic(), folder)
+    # Test harness only. Ground truth comes from a freshly generated synthetic panel.
+    key = (folder/"custodian.key").read_bytes()
+    oracle = ns.decode(Fernet(key).decrypt((folder/"private.bin").read_bytes()))["lanes"]
     lanes = [unpack_lane(folder, i) for i in range(2)]
     assert len(lanes[0][2]["stages"]) == 29
     relay = root/"relay"
     works = [root/f"work{i}" for i in range(2)]
-    deadline = time.monotonic()+35
+    deadline = time.monotonic()+180
+    stats = []
 
     def pause(_):
         if time.monotonic() > deadline:
@@ -74,15 +104,22 @@ def exercise(root, unknown):
         for j in range(len(lanes[0][2]["stages"])):
             for i, w in enumerate(works):
                 stage = w/"inbox"/f"{j:02}"
-                while not (stage/"READY").exists():
-                    if futures[i].done():
-                        futures[i].result()
-                    pause(0)
-                if i == 1:
-                    while not (works[0]/"locked"/f"{j:02}.seal").exists():
+                batch = end = 0
+                expected = sum((n-1)//15360 > j//2 for n in LENGTHS) if j < 26 else 21
+                while end < expected:
+                    current = stage/f"batch-{batch:02}"
+                    while not (current/"READY").exists():
+                        if futures[i].done():
+                            futures[i].result()
                         pause(0)
-                    assert not (works[0]/"inbox"/f"{j+1:02}").exists()
-                answer(stage, unknown if i == 1 else 0)
+                    if i == 1 and batch == 0:
+                        while not (works[0]/"locked"/f"{j:02}.seal").exists():
+                            pause(0)
+                        assert not (works[0]/"inbox"/f"{j+1:02}").exists()
+                    end, count, size, media = answer(current, unknown if i == 1 else 0, oracle[i]["stages"][j]["mapping"])
+                    stats.append(dict(lane=i, phase=j, batch=batch, count=count, size=size, wav=media))
+                    batch += 1
+        (root/"stats.json").write_text(json.dumps(stats))
         returns = [f.result() for f in futures]
     p, d, _ = lanes[0]
     with pytest.raises(FileExistsError):
@@ -97,6 +134,8 @@ def test_interlock_eligibility_and_no_replay(tmp_path, unknown):
     out = tmp_path/"review"
     name, n, _ = ni.reconcile(folder, pin, returns, out)
     assert n == 21-unknown
+    row = ns.decode((out/name).read_bytes())["cases"]["A18"]
+    assert row["anchor"] == (None if unknown == 4 else 1)
     assert name == ("approval.json" if n >= 18 else "hold.json")
     assert (out/"approval.json").exists() is (n >= 18)
     with pytest.raises(FileExistsError):
@@ -121,3 +160,49 @@ def test_honest_declaration(field, bad):
     d[field] = bad
     with pytest.raises(ValueError):
         validate_declaration(d)
+
+
+def test_prior_unknown_does_not_move_anchor():
+    from copy import deepcopy
+    panel = {f"A{i:02}": dict(legal=["no", "yes", "unknown"], window_ok=i <= 18,
+                              target_ok=True, endpoint_ok=True) for i in range(1, 22)}
+    votes = [deepcopy(panel), deepcopy(panel)]
+    votes[0]["A18"]["legal"][0] = "unknown"
+    result = ni.adjudicate(votes)
+    assert sum(r["status"] == "valid" for r in result.values()) == 17
+    assert result["A18"]["anchor"] is None
+    votes[0]["A18"]["legal"][0] = "no"
+    votes[1]["A18"]["legal"][2] = "no"
+    votes[1]["A18"]["confidence"] = "other"
+    result = ni.adjudicate(votes)
+    assert sum(r["status"] == "valid" for r in result.values()) == 18
+    assert result["A18"]["anchor"] == 1
+
+
+def test_reject_stale_peer_before_unlock():
+    stamp = ns.instant()
+    with pytest.raises(ValueError, match="peer UTC"):
+        ns.receive_peer(dict(utc=stamp), ns.timestamp(stamp))
+
+
+def test_legacy_readonly_prefix(tmp_path):
+    from stage01.native_audit import verify_prefix
+    from cryptography.hazmat.primitives import serialization
+    secrets = [ns.Ed25519PrivateKey.generate() for _ in range(2)]
+    public = [k.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw).hex()
+              for k in secrets]
+    prev = ["0"*64, "1"*64]
+    roster = dict(issued=ns.instant(), lanes=[dict(start=prev[i], nonce=str(i), public=public[i],
+                  stages=list(range(9))) for i in range(2)])
+    for j in range(9):
+        heads = []
+        for i in range(2):
+            time.sleep(.001)
+            event = dict(utc=ns.instant(), issue_nonce=str(i), index=j, stage_sha=j,
+                         prev_sha256=prev[i], peer_prev=prev[1-i])
+            signed = ns.encode(dict(value=event, signature=secrets[i].sign(ns.encode(event)).hex()))
+            heads.append(ns.seal(tmp_path/f"{i}-{j:02}.seal", signed))
+        prev = heads
+    assert verify_prefix(tmp_path, roster, heads) == heads
+    with pytest.raises(ValueError):
+        verify_prefix(tmp_path, roster, heads[::-1])

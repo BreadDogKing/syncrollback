@@ -20,14 +20,14 @@ def panel(root, monkeypatch, valid=18):
     cases = [dict(case=k, samples=46080, last=2, natural_end=True, target="synthetic") for k in KEYS]
     source = ps.publish(root/"source.lock.json", dict(manifest=ps.MANIFEST, cases=cases))
     monkeypatch.setattr(ps, "SOURCE", source)
-    votes = {k: dict(window_ok=True, endpoint_ok=True, target_ok=True, anchor=0) for k in KEYS}
-    listeners = [ps.publish(root/f"listener_{i}.json", dict(source=source, listener=str(i),
+    votes = {k: dict(window_ok=True, endpoint_ok=True, target_ok=True, anchor=0, legal=["yes"]*3) for k in KEYS}
+    listeners = [ps.publish(root/f"listener_{i}.json", dict(source=source, listener=str(i), mode=ps.MODE,
                     chain=str(i)*64, direct_audio_input=True, kind="fresh_isolated_multimodal_process",
                     model="synthetic", model_version="v1", process_id=f"proc-{i}", issue_nonce=str(i)*64, independent=True, unseen_full_text=True,
                     unseen_outputs=True, cases=votes)) for i in range(2)]
     rows = {k: dict(status="valid", anchor=0) if i < valid else dict(status="unknown", reason="cut")
             for i, k in enumerate(KEYS)}
-    return ps.publish(root/"approval.json", dict(blind=True, source=source, listeners=listeners, cases=rows))
+    return ps.publish(root/"approval.json", dict(blind=True, rule=ps.RULE, source=source, listeners=listeners, cases=rows))
 
 
 def reports(folder, approval, arm, step, ck, early=0):
@@ -39,7 +39,7 @@ def reports(folder, approval, arm, step, ck, early=0):
                 print(json.dumps(dict(utt_id=key, turn_idx=t, policy="fixed_holdback", sampling_temperature=0,
                       is_final_turn=t == 2, end_of_speech_prompt=t == 2, end_sample=(t+1)*15360,
                       R_frames=18 if t < 2 else 0, actual_resubmitted_old_frames=18 if t else 0,
-                      external_rule_truncated=False, raw_draft_ids=[1], accepted_ids=[1], stop_reason="eos",
+                      external_rule_truncated=False, raw_draft_ids=[1], accepted_ids=[1], stop_reason="eos", raw_draft_tokens=1, model_emitted_eos=True,
                       accepted_text="x")), file=stream)
     cases = {k: dict(body=[True]*3, cap=[False]*3, first_complete=1, early=i < early,
                      natural_end=True, wrong=False) for i, k in enumerate(KEYS)}
@@ -288,9 +288,11 @@ def test_production_loop_cannot_cross_stop(tmp_path, monkeypatch, arm, fault, en
     monkeypatch.setattr(torch.distributed, "all_reduce", lambda *a, **kw: None)
     from stage01 import paired_runtime
     monkeypatch.setattr(paired_runtime, "Residency", lambda *_: SimpleNamespace(start=lambda: None,
-                                                                                check=lambda: None))
+                                                                                phase=lambda fn: fn()))
+    monkeypatch.setattr(paired_runtime, "expected_visits", lambda *_: iter([(0, "test")]*2000))
+    monkeypatch.setattr("stage01.retain_sft.audio_digest", lambda _: "pcm")
     monkeypatch.setattr(ps, "PairedGate", lambda *_: Gate())
-    monkeypatch.setattr(retain_schedule, "load_plans", lambda *a, **kw: {"test": {"policy": "fixed"}})
+    monkeypatch.setattr(retain_schedule, "load_plans", lambda *a, **kw: {"test": {"policy": "fixed", "fixed": int(arm[5:]), "pcm_sha256": "pcm", "turns": []}})
     args = SimpleNamespace(mode="train", retain_plan=True, retain_plan_mode=arm, output_dir=tmp_path/arm,
                            paired_dir=tmp_path, launch_sha=PIN, paired_store=None)
     reason = {"gradient": "GRADIENT_GROUP_REVIEW", "mutation": "Frozen", "wait": "waiting"}[fault]
@@ -348,7 +350,8 @@ def test_scored_turns_must_match_log_even_after_rehash(tmp_path, monkeypatch, dr
     (True, "end_of_stream", 49, False), (False, "invalid", 48, False),
 ])
 def test_stop_contract(final, reason, n, ok):
-    event = dict(accepted_ids=[1]*n, stop_reason=reason)
+    event = dict(accepted_ids=[1]*n, stop_reason=reason, model_emitted_eos=reason=="eos",
+                 raw_draft_tokens=n, accepted_text="x" if n else "")
     if ok:
         assert ps.exhausted(event, final) is (reason != "eos")
     else:
@@ -367,7 +370,7 @@ def test_natural_exhaustion_counts_each_talk_once(tmp_path, monkeypatch):
     for i, count in [(2, 1), (0, 1), (5, 2)]:
         row = rows[i]
         row.update(stop_reason="end_of_stream" if row["is_final_turn"] else "max_tokens",
-                   raw_draft_ids=[3]*48, accepted_ids=[3]*48, model_emitted_eos=False)
+                   raw_draft_ids=[3]*48, accepted_ids=[3]*48, model_emitted_eos=False, raw_draft_tokens=48)
         path.write_text("".join(json.dumps(r)+"\n" for r in rows))
         x["trajectory_sha"] = ps.sha256(path)
         with pytest.raises(ValueError):
@@ -397,16 +400,17 @@ def test_residency_store_heartbeat_deadline_abort_and_stale_peer(tmp_path, monke
     monkeypatch.setattr(rt, "time", SimpleNamespace(monotonic=lambda: clock[0], monotonic_ns=lambda: 1,
                                                    sleep=lambda n: clock.__setitem__(0, clock[0]+n)))
     calls = []
-    monkeypatch.setattr(torch.distributed, "all_reduce", lambda flag, op: calls.append(flag.item()))
+    monkeypatch.setattr(torch.distributed, "all_reduce", lambda flag, op: calls.append(flag.tolist()))
     for p in runtime.paths[1:]:
         arm, r, _ = p.name.split(".")
         ps.publish(p, dict(arm=arm, rank=int(r), host=rt.socket.gethostname() if arm=="fixed0" else "other",
                            launch=PIN))
-    runtime.start()
-    assert store["safety/fixed0.0"] == "1" and calls == [1]
+    ps.publish(runtime.mine, dict(launch=PIN))
+    runtime.until(lambda: True)
+    assert store["safety/fixed0.0"] == "1" and calls == [[1, 1]]
     runtime.begin_wait()
     runtime.until(lambda: clock[0] > 1000)
-    assert calls == [1, 0, 1]
+    assert calls == [[1, 1], [0, 1], [1, 1]]
     clock[0] += 601
     with pytest.raises(ValueError, match="Stale"):
         runtime.check()

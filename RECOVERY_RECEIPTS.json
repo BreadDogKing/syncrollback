@@ -1,0 +1,81 @@
+{
+  "status": "HOLD",
+  "base": "34d175d0504dbcd5c81e6b961b49316af71d318d",
+  "anchor_rule_commit": "2c2e4011b66a5c98f774668967faa009b21c9fea",
+  "anchor_rule_sha256": "557c24c8519473e6057f11e227adbed4d70ebd51093877a6e771221214600bdf",
+  "reviewer_report_only": {
+    "current": 9,
+    "locked_through": 8,
+    "seal_count": 18,
+    "independently_reverified_here": false,
+    "heads": [
+      "cb68f3353d20e5e53009137c6d9805d2182db75c53ad30715142797a1152762c",
+      "0e5178b1a417e9b13f942d715b6348e05bb1e90fc7ecf6bbcf2732969bc7f54d"
+    ]
+  },
+  "actual_valid": null,
+  "actual_returns": 0,
+  "actual_approval": false,
+  "model_calls": 0,
+  "npu_jobs": 0,
+  "updates": 0,
+  "drill": [
+    {
+      "lane": 0,
+      "simulation_only": true,
+      "platform_fixture_sha256": "86370e4ab3dc26f6eb5b71781d072db70c48c2c377b9e14e280796f14a327ba6",
+      "platform_fixture_bytes": 109627383,
+      "local_metrics_sha256": "af507b427ceffe749ff2924c2b50f2449d6318ec8c90e74c85edd22b64e21834",
+      "requests": 31,
+      "stages": 29,
+      "wav_count": 414,
+      "max_serialized": 7956226,
+      "final_request_bytes": [
+        7956226,
+        7507176,
+        3173042
+      ],
+      "final_wav_count": [
+        20,
+        16,
+        6
+      ]
+    },
+    {
+      "lane": 1,
+      "simulation_only": true,
+      "platform_fixture_sha256": "8fd246356c0a5bb8d9f0fa994914d214074cd8db31c7c833e464440f513eb918",
+      "platform_fixture_bytes": 109627383,
+      "local_metrics_sha256": "33a137251561a7e92d6ab1213ffb9f2bf8b42c6e7df8799dc840b934cae45bc8",
+      "requests": 31,
+      "stages": 29,
+      "wav_count": 414,
+      "max_serialized": 7676659,
+      "final_request_bytes": [
+        7508884,
+        7676659,
+        3450901
+      ],
+      "final_wav_count": [
+        16,
+        18,
+        8
+      ]
+    }
+  ],
+  "platform_rehearsal_verified": false,
+  "cpu": {
+    "passed": 407,
+    "warnings": 1,
+    "log_sha256": "6cb6c9f5d5c6856f5a74f2e1b778ddd34a3cc4c0f68a1b6350d2c71e93d9d48c",
+    "simulated_visits_per_arm": 16000,
+    "visit_sha256": "49b952e860f9cb17dc84f2add3fc7028627e9c48a347a61d973dd2a0716b7e23"
+  },
+  "offline_image": {
+    "cann": "8.2.RC1",
+    "hccl": "8.2.0.0.201",
+    "torch_npu": "2.6.0",
+    "libhccl_sha256": "8952d2cdbbe578ae593ce633e8101d6ed9c3ce0519c0b56dfd8b52552d712b98"
+  },
+  "actual_two_node_verified": false
+}

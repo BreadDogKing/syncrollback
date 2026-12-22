@@ -14,8 +14,10 @@ from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 if __package__:
+    from .native_batches import MODE, RULE, binding, split, validate_batch
     from .prefix_intake import digest, validate_declaration
 else:
+    from native_batches import MODE, RULE, binding, split, validate_batch
     from prefix_intake import digest, validate_declaration
 
 
@@ -117,6 +119,34 @@ def send(relay, name, data):
         temp.unlink()
 
 
+def receive_peer(peer, last):
+    check(timestamp(peer["utc"]) > last, "Non-monotone peer UTC")
+
+
+def collect_batches(task, files, folder, d, index, seen, pause):
+    answers, audit = [], []
+    for i, (spec, data) in enumerate(split(task, files)):
+        current = folder/f"batch-{i:02}"
+        current.mkdir()
+        expected = binding(d, index, spec, i)
+        seal(current/"request.json", data)
+        seal(current/"binding.json", encode(expected))
+        seal(current/"READY", encode(dict(index=i)))
+        print("CURRENT", current, spec["request_bytes"], flush=True)
+        result = decode(wait_file(current/"submit.json", pause))
+        raw = result["answer"].encode()
+        receipt = result["receipt"]
+        check((current/"request.json").read_bytes() == data, "Request changed")
+        validate_batch(d, expected, receipt, raw, seen)
+        subset = dict(task, rows=task["rows"][spec["start"]:spec["end"]])
+        answers.extend(validate_answer(subset, raw))
+        audit.append(result)
+        (current/"submit.json").chmod(0o400)
+        current.chmod(0o500)
+    folder.chmod(0o500)
+    return encode(answers), encode(audit)
+
+
 def run(package, work, relay, declaration, pause=time.sleep):
     """One run only. The coordinator owns work, the listener sees only inbox/NN."""
     meta = decode((package/"issue.json").read_bytes())
@@ -124,8 +154,11 @@ def run(package, work, relay, declaration, pause=time.sleep):
     validate_declaration(d)
     check(d["issue_nonce"] == meta["nonce"], "Wrong declaration or issue")
     check(set(d) == set(meta["declaration_fields"]), "Unexpected declaration fields")
-    seal(package/".started", encode(dict(nonce=meta["nonce"], utc=instant())))
+    check(meta.get("mode") == MODE and meta.get("rule") == RULE and d.get("mode") == MODE,
+          "Suspended or incompatible issue")
     work.mkdir(mode=0o700)
+    seal(package/".started", encode(dict(nonce=meta["nonce"], utc=instant())))
+    seen = set()
     relay.mkdir(exist_ok=True)
     inbox = work/"inbox"
     inbox.mkdir()
@@ -146,30 +179,15 @@ def run(package, work, relay, declaration, pause=time.sleep):
         task = decode(files["task.json"])
         folder = inbox/tag
         folder.mkdir()
-        for filename, blob in files.items():
-            seal(folder/filename, blob)
-        seal(folder/"READY", encode(dict(kind=task["kind"], count=len(task["rows"]))))
-        print("CURRENT", folder, task["kind"], len(task["rows"]), flush=True)
-        raw = wait_file(folder/"submit.json", pause)
-        while True:
-            try:
-                validate_answer(task, raw)
-                break
-            except (ValueError, TypeError) as error:
-                print("INVALID", error, "write a corrected submit.json", flush=True)
-                old = raw
-                while raw == old:
-                    pause(1)
-                    raw = wait_file(folder/"submit.json", pause)
-        check(all((folder/n).read_bytes() == b for n, b in files.items()), "Prompt changed")
-        (folder/"submit.json").chmod(0o400)
-        folder.chmod(0o500)
+        raw, batches = collect_batches(task, files, folder, d, index, seen, pause)
+        seal(vault/(tag+".batches"), batches)
+        records[tag+".batches"] = batches
         answer_sha = seal(vault/(tag+".json"), raw)
         time_utc = instant()
         check(timestamp(time_utc) > last, "Non-monotone UTC, check clock synchronization")
         entry = dict(index=index, issue_nonce=d["issue_nonce"], prev_sha256=previous, peer_prev=peer_previous,
                      stage_sha=phase_sha, utc=time_utc, declaration_sha=digest(encode(d)),
-                     answer_sha=answer_sha, box=box)
+                     answer_sha=answer_sha, batches_sha=digest(batches), box=box)
         signed = sign(meta["secret"], entry)
         seal(vault/(tag+".seal"), signed)
         records[tag+".json"] = raw
@@ -180,6 +198,7 @@ def run(package, work, relay, declaration, pause=time.sleep):
         peer = verify(meta["peer_public"], incoming)
         check(peer["index"] == index and peer["issue_nonce"] == meta["peer"]
               and peer["prev_sha256"] == peer_previous and peer["peer_prev"] == previous, "Wrong peer chain")
+        receive_peer(peer, last)
         previous, peer_previous = digest(signed), digest(incoming)
         last = max(timestamp(peer["utc"]), timestamp(time_utc))
         while datetime.now(timezone.utc) <= last:

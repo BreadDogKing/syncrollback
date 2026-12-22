@@ -180,15 +180,22 @@ def _check_frozen(named, frozen):
             raise RuntimeError(f"Frozen parameter changed or obtained gradient: {name}")
 
 
-def _write_entry(ledger, entry, paired, device):
+def _write_entry(ledger, entry, paired, device, runtime=None):
     groups = entry.get("gradient_groups", {})
     stop = any(g["persistent_zero_gradient"] or g["persistent_no_change"] for g in groups.values())
     if stop:
         entry["halt"] = "GRADIENT_GROUP_REVIEW"
-    ledger.write(json.dumps(entry, allow_nan=False) + "\n")
+    def persist():
+        ledger.write(json.dumps(entry, allow_nan=False) + "\n")
+        if paired and entry["step"] == 2 and groups:
+            ledger.flush()
+            os.fsync(ledger.fileno())
+
+    if runtime is not None:
+        runtime.phase(persist)
+    else:
+        persist()
     if paired and entry["step"] == 2 and groups:
-        ledger.flush()
-        os.fsync(ledger.fileno())
         # No rank may start step 3 until all eight ledgers are durable.
         flag = torch.tensor([int(stop)], device=device, dtype=torch.int32)
         torch.distributed.all_reduce(flag, op=torch.distributed.ReduceOp.MAX)
@@ -247,7 +254,10 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
         frozen = {name: (param, param._version) for name, param in named.items() if not param.requires_grad}
     args.output_dir.mkdir(parents=True, exist_ok=True)
     if gate is not None:
-        from stage01.paired_runtime import Residency
+        from stage01.paired_runtime import Residency, expected_visits, reconcile_order, verify_visit
+        from stage01.retain_sft import audio_digest
+        expected = iter(expected_visits(rows, rank))
+        gate.verify_prefix = lambda step: reconcile_order(gate.root, rows, plans, _order, _lr, steps=step)
         gate.runtime = Residency(gate, args.paired_store, model_args["device"])
         gate.runtime.start()
     previous = {}
@@ -255,45 +265,64 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
     with _layer_counter(decoder) as calls, path.open("x", encoding="utf-8", buffering=1) as ledger:
         for index, (epoch, row) in enumerate(islice(_order(rows, rank), max_steps * ACCUM), 1):
             step = (index + ACCUM - 1) // ACCUM
+            visit = {}
             if gate is not None:
-                gate.runtime.check()
-            wav, turns = _audio(row, model)
+                def load_visit():
+                    wav, turns = _audio(row, model)
+                    proof = verify_visit(epoch, row, next(expected), plans[row["id"]],
+                                         audio_digest(wav), args.retain_plan_mode)
+                    return wav, turns, proof
+                wav, turns, visit = gate.runtime.phase(load_visit)
+            else:
+                wav, turns = _audio(row, model)
             update = index % ACCUM == 0
             if ddp_check:
                 calls.clear()
             with nullcontext() if update else ddp.no_sync():
                 sync = ddp.require_backward_grad_sync
                 extra = (plans[row["id"]],) if plans else ()
-                loss = ddp(wav, turns, row["natural_end"], *extra)
-                value = float(loss.detach())
-                if not math.isfinite(value):
-                    raise RuntimeError(f"Nonfinite loss at step {step}, rank {rank}, sample {row['id']}")
-                (loss / ACCUM).backward()
-            entry = {"id": row["id"], "step": step, "epoch": epoch, "loss": value, "microbatch": index}
-            if ddp_check:
-                if sync != update or len(calls) < 2:
-                    raise RuntimeError("DDP sync or activation recomputation mismatch")
-                entry.update(sync=sync, layer_calls=len(calls), backend=str(torch.distributed.get_backend()),
-                             fixed=plans[row["id"]]["fixed"], natural_end=row["natural_end"],
-                             samples=len(wav), turn_count=len(turns))
-                if index >= ACCUM - 1:
-                    entry["grad_sha"] = gradient_digest(named)
-            if plans:
-                entry["policy"] = plans[row["id"]]["policy"]
-                entry["tokens"] = sum(len(ids) + 1 for _, ids in turns)
-                entry["peak_bytes"] = torch.npu.max_memory_allocated()
-            if update:
-                if smoke and not paired:
-                    entry["gradients"] = _touched_groups(groups, None)
-                diagnostics = inspect_gradients(named, step <= 2) if paired else None
-                entry["grad_norm"] = float(torch.nn.utils.clip_grad_norm_(trainable, 1.0, error_if_nonfinite=True))
-                entry["learning_rate"] = LR if args.mode == "smoke" else _lr(step, cosine_end)
-                for group in optimizer.param_groups:
-                    group["lr"] = entry["learning_rate"]
-                if smoke or paired:
-                    _check_frozen(dict(trainer.named_parameters()), frozen)
-                if gate is not None:
-                    gate.runtime.check()
+                def forward():
+                    loss = ddp(wav, turns, row["natural_end"], *extra)
+                    value = float(loss.detach())
+                    if not math.isfinite(value):
+                        raise RuntimeError(f"Nonfinite loss at step {step}, rank {rank}, sample {row['id']}")
+                    return loss, value
+
+                loss, value = gate.runtime.phase(forward) if gate else forward()
+                if gate:
+                    gate.runtime.phase(lambda: (loss / ACCUM).backward())
+                else:
+                    (loss / ACCUM).backward()
+            def prepare_update():
+                entry = {"id": row["id"], "step": step, "epoch": epoch, "loss": value, "microbatch": index, **visit}
+                if ddp_check:
+                    if sync != update or len(calls) < 2:
+                        raise RuntimeError("DDP sync or activation recomputation mismatch")
+                    entry.update(sync=sync, layer_calls=len(calls), backend=str(torch.distributed.get_backend()),
+                                 fixed=plans[row["id"]]["fixed"], natural_end=row["natural_end"],
+                                 samples=len(wav), turn_count=len(turns))
+                    if index >= ACCUM - 1:
+                        entry["grad_sha"] = gradient_digest(named)
+                if plans:
+                    entry["policy"] = plans[row["id"]]["policy"]
+                    entry["tokens"] = sum(len(ids) + 1 for _, ids in turns)
+                    entry["peak_bytes"] = torch.npu.max_memory_allocated()
+                if update:
+                    if smoke and not paired:
+                        entry["gradients"] = _touched_groups(groups, None)
+                    diagnostics = inspect_gradients(named, step <= 2) if paired else None
+                    entry["grad_norm"] = float(torch.nn.utils.clip_grad_norm_(trainable, 1.0, error_if_nonfinite=True))
+                    entry["learning_rate"] = LR if args.mode == "smoke" else _lr(step, cosine_end)
+                    for group in optimizer.param_groups:
+                        group["lr"] = entry["learning_rate"]
+                    if smoke or paired:
+                        _check_frozen(dict(trainer.named_parameters()), frozen)
+                return entry, diagnostics if update else None
+
+            entry, diagnostics = gate.runtime.phase(prepare_update) if gate else prepare_update()
+
+            def apply_update():
+                nonlocal previous, diagnostics
                 optimizer.step()
                 if diagnostics is not None:
                     previous = changes(named, diagnostics, step, entry["learning_rate"],
@@ -309,16 +338,29 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
                     entry["updated_sha"] = _digest((n, p) for n, p in named.items() if p.requires_grad)["sha256"]
                 optimizer.zero_grad(set_to_none=True)
                 print(f"SFT_V2_STEP rank={rank} step={step} rows={index} loss={value:.6f}", flush=True)
-            _write_entry(ledger, entry, paired, model_args["device"])
+
+            if update:
+                if gate:
+                    gate.runtime.phase(apply_update)
+                else:
+                    apply_update()
+            _write_entry(ledger, entry, paired, model_args["device"], gate.runtime if gate else None)
             if update and (smoke or step in SAVE_STEPS):
                 torch.distributed.barrier()
-                if rank == 0:
+
+                def save_step():
+                    if rank != 0:
+                        return
                     save_joint_sft_checkpoint(model, args.output_dir / f"step_{step}", step=step,
                                               manifest_sha256=dataset_sha)
                     if ddp_check:
                         _write_json(args.output_dir / "pre_reload18.json", capture(model, smoke_batch(rows), plans))
                     elif smoke:
                         torch.save(_snapshot(model.eval(), _short_multiturn(rows)), args.output_dir / "pre_reload.pt")
+                if gate is not None:
+                    gate.runtime.phase(save_step)
+                else:
+                    save_step()
                 torch.distributed.barrier()
                 if gate is not None and step in MILESTONES:
                     print(f"PAIRED_WAIT rank={rank} step={step}", flush=True)
@@ -327,12 +369,7 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
                     print(f"PAIRED_PASS rank={rank} step={step} sha={digest}", flush=True)
     torch.distributed.barrier()
     if gate is not None:
-        from stage01.paired_runtime import reconcile_order
-        gate.runtime.finish()
-        if rank == 0:
-            from stage01.paired_safety import publish
-            sha = reconcile_order(gate.root, rows, plans, _order, _lr)
-            publish(args.output_dir/"order_verified.json", dict(launch=gate.launch, per_arm=16000, sha256=sha))
+        gate.runtime.finish(lambda: reconcile_order(gate.root, rows, plans, _order, _lr))
     if rank == 0:
         _write_json(args.output_dir / "training_summary.json", {
             "mode": args.mode, "hostname": socket.gethostname(), "optimizer_steps": max_steps,
