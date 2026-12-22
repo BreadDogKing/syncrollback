@@ -183,17 +183,28 @@ def test_fixed18_rejects_unsynced_gradients(tmp_path):
     from stage01.fixed18_ddp_smoke import check_ranks
     from stage01.train_sft_v2 import _lr
 
+    from stage01.fixed18_ddp_smoke import smoke_batch
+    manifest = [dict(id=i) for i in range(40)]
+    batch = smoke_batch(manifest)
+
     def record(rank, final):
-        rows = [dict(id=rank * 4 + i, step=1, microbatch=i+1, backend="hccl", fixed=18, layer_calls=2,
+        rows = [dict(id=batch[i * 8 + rank]["id"], epoch=0, step=1, microbatch=i+1, backend="hccl", fixed=18, layer_calls=2,
                      sync=i == 3, learning_rate=_lr(1), grad_sha=rank if i < 3 else final, updated_sha="same")
                 for i in range(4)]
         (tmp_path / f"rank_{rank}.jsonl").write_text("".join(json.dumps(x) + "\n" for x in rows))
 
     for rank in range(8):
         record(rank, "reduced")
-    assert check_ranks(tmp_path, 8, 4, _lr(1))["local_variants"] == 8
+    assert check_ranks(tmp_path, 8, 4, _lr(1), manifest)["local_variants"] == 8
     with pytest.raises(RuntimeError, match="Warmup drift"):
-        check_ranks(tmp_path, 8, 4, 3e-5)
+        check_ranks(tmp_path, 8, 4, 3e-5, manifest)
     record(4, "different")
     with pytest.raises(RuntimeError, match="Gradient sync"):
-        check_ranks(tmp_path, 8, 4, _lr(1))
+        check_ranks(tmp_path, 8, 4, _lr(1), manifest)
+    record(4, "reduced")
+    path = tmp_path / "rank_4.jsonl"
+    wrong = list(map(json.loads, path.read_text().splitlines()))
+    wrong[0]["id"], wrong[2]["id"] = wrong[2]["id"], wrong[0]["id"]
+    path.write_text("".join(json.dumps(x) + "\n" for x in wrong))
+    with pytest.raises(RuntimeError, match="sample order"):
+        check_ranks(tmp_path, 8, 4, _lr(1), manifest)
