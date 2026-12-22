@@ -58,11 +58,12 @@ def load_plans(path, manifest: list[dict], *, mode: str = "mixed") -> dict[str, 
     import json
     import re
     from collections import Counter
-    if mode not in {"mixed", "fixed18", "verify18"}:
+    if mode not in {"mixed", "fixed18", "fixed0", "verify18", "verify0"}:
         raise ValueError("Unknown retain plan mode")
-    if mode == "fixed18" and len(manifest) != 8000:
-        raise ValueError("Fixed R=18 training needs 8000 rows")
-    if mode == "verify18" and not 2 <= len(manifest) <= 32:
+    quota = 0 if mode in {"fixed0", "verify0"} else 18
+    if mode in {"fixed18", "fixed0"} and len(manifest) != 8000:
+        raise ValueError(f"Fixed R={quota} training needs 8000 rows")
+    if mode in {"verify18", "verify0"} and not 2 <= len(manifest) <= 32:
         raise ValueError("Verification requires 2 to 32 rows")
     plans = {}
     with path.open() as stream:
@@ -75,13 +76,13 @@ def load_plans(path, manifest: list[dict], *, mode: str = "mixed") -> dict[str, 
             if plan["samples"] != plan["turns"][-1]["end"]:
                 raise ValueError("Sample count drift")
             if mode != "mixed":
-                if (plan["policy"] != "fixed" or type(plan["fixed"]) is not int or plan["fixed"] != 18
+                if (plan["policy"] != "fixed" or type(plan["fixed"]) is not int or plan["fixed"] != quota
                         or type(row["natural_end"]) is not bool
                         or plan.get("natural_end", row["natural_end"]) is not row["natural_end"]
                         or not re.fullmatch("[0-9a-f]{64}", plan["pcm_sha256"])
                         or row.get("pcm_sha256", plan["pcm_sha256"]) != plan["pcm_sha256"]
-                        or any(t["retain"] != 18 for t in plan["turns"][:-1])):
-                    raise ValueError("Invalid fixed R=18 plan")
+                        or any(t["retain"] != quota for t in plan["turns"][:-1])):
+                    raise ValueError(f"Invalid fixed R={quota} plan")
             elif plan["policy"] in ("zero", "fixed"):
                 quota = plan["fixed"]
                 if quota not in (range(4, 11) if plan["policy"] == "fixed" else (0,)):
@@ -92,3 +93,14 @@ def load_plans(path, manifest: list[dict], *, mode: str = "mixed") -> dict[str, 
     if mode == "mixed" and Counter(p["policy"] for p in plans.values()) != {"zero": 2400, "fixed": 2400, "c2": 3200}:
         raise ValueError("Incorrect training mix")
     return plans
+
+def derive_fixed0(source, manifest, output):
+    """Retain original IDs and PCM pins. Recompute the whole R0 physical schedule."""
+    import json
+
+    fixed = load_plans(source, manifest, mode="fixed18")
+    with output.open("x", encoding="utf-8") as f:
+        for row in manifest:
+            ends = [t["end_sample"] for t in row["turns"]]
+            plan = dict(fixed[row["id"]], fixed=0, turns=schedule(ends, lambda *_: 0))
+            print(json.dumps(plan, ensure_ascii=False, separators=(",", ":")), file=f)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from itertools import islice
 import json
 import math
@@ -22,6 +22,7 @@ from proposed_modules.joint_sft_checkpoint import PROTOCOL, save_joint_sft_check
 from stage01.run_stage1_streaming import stream_single_utterance
 from stage01.train_multiturn_sft import MultiTurnLoRA, build_teacher_forced_input, parse_turns, _write_json
 from stage01.train_probe import load_wav_segment
+from stage01.gradient_audit import changes, inspect_gradients
 
 
 CHUNK = 15360
@@ -121,10 +122,10 @@ def _order(rows: list[dict], rank: int):
         epoch += 1
 
 
-def _lr(step: int) -> float:
+def _lr(step: int, end: int = SAVE_STEPS[-1]) -> float:
     if step <= WARMUP:
         return LR * step / WARMUP
-    return LR * (1 + math.cos(math.pi * (step - WARMUP) / (SAVE_STEPS[-1] - WARMUP))) / 2
+    return LR * (1 + math.cos(math.pi * (step - WARMUP) / (end - WARMUP))) / 2
 
 
 def _touched_groups(parameters: dict, before: dict | None) -> dict:
@@ -143,6 +144,34 @@ def _touched_groups(parameters: dict, before: dict | None) -> dict:
     return stats
 
 
+@contextmanager
+def _layer_counter(decoder):
+    calls = []
+    handle = None
+    if decoder is not None:
+        def count_layer(_module, _args):
+            calls.append(1)
+
+        handle = decoder.layers[0].register_forward_pre_hook(count_layer)
+    try:
+        yield calls
+    finally:
+        if handle is not None:
+            handle.remove()
+
+
+def paired_trainer(model):
+    from stage01.paired_preflight import check_initial
+    from stage01.retain_sft import RetainLoRA
+
+    torch.manual_seed(SEED)
+    trainer = RetainLoRA(model, rank=16, joint_adapter=True)
+    check_initial(model)
+    if not model.llm.get_base_model().model.recompute_retain_layers:
+        raise RuntimeError("Fixed schedules require decoder recomputation")
+    return trainer
+
+
 def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int) -> None:
     ddp_check = args.mode == "ddp_smoke18"
     smoke = args.mode == "smoke" or ddp_check
@@ -159,36 +188,37 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
 
         plans = load_plans(args.retain_plan, rows, mode=args.retain_plan_mode)
         trainer_type = RetainLoRA
-    # A shorter run must not shorten the original 1000-step cosine schedule.
+    paired = args.retain_plan_mode in ("fixed0", "fixed18")
+    cosine_end = 500 if paired else SAVE_STEPS[-1]
+    if paired:
+        from stage01.paired_preflight import CONTROL, PLANS, STEP0
+        if dataset_sha != CONTROL or sha256(args.retain_plan) != PLANS[args.retain_plan_mode]:
+            raise ValueError("Unpinned paired input")
     max_steps = 1 if smoke else (500 if plans else SAVE_STEPS[-1])
     model = WhisperQwenSTModel.from_simulsense_dir(**model_args)
-    if plans and args.retain_plan_mode == "fixed18":
-        torch.manual_seed(SEED)
-    trainer = trainer_type(model, rank=16, joint_adapter=True)
+    trainer = paired_trainer(model) if paired else trainer_type(model, rank=16, joint_adapter=True)
     ddp = DistributedDataParallel(trainer, device_ids=[rank], broadcast_buffers=False)
+    decoder = None
     if ddp_check:
         decoder = model.llm.get_base_model().model
         if not decoder.recompute_retain_layers or torch.distributed.get_backend() != "hccl":
             raise RuntimeError("Expected HCCL and decoder recomputation")
-        calls = []
-
-        def count_layer(_module, _args):
-            calls.append(1)
-
-        handle = decoder.layers[0].register_forward_pre_hook(count_layer)
     named = dict(trainer.named_parameters())
     trainable = [param for param in named.values() if param.requires_grad]
     optimizer = torch.optim.AdamW(trainable, lr=LR, fused=False, foreach=False)
     optimizer.zero_grad(set_to_none=True)
-    if smoke:
+    if smoke and not paired:
         groups = {
             "speech_adapter": [(name, param) for name, param in named.items() if name.startswith("backbone.speech_adapter.")],
             "lora": [(name, param) for name, param in named.items() if ".lora_" in name],
         }
         before = {name: param.detach().cpu().clone() for name, param in named.items() if param.requires_grad}
+    if smoke:
         frozen = {name: param._version for name, param in named.items() if not param.requires_grad}
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    with (args.output_dir / f"rank_{rank}.jsonl").open("x", encoding="utf-8", buffering=1) as ledger:
+    previous = {}
+    path = args.output_dir / f"rank_{rank}.jsonl"
+    with _layer_counter(decoder) as calls, path.open("x", encoding="utf-8", buffering=1) as ledger:
         for index, (epoch, row) in enumerate(islice(_order(rows, rank), max_steps * ACCUM), 1):
             step = (index + ACCUM - 1) // ACCUM
             wav, turns = _audio(row, model)
@@ -217,22 +247,30 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
                 entry["tokens"] = sum(len(ids) + 1 for _, ids in turns)
                 entry["peak_bytes"] = torch.npu.max_memory_allocated()
             if update:
-                if smoke:
+                if smoke and not paired:
                     entry["gradients"] = _touched_groups(groups, None)
+                diagnostics = inspect_gradients(named, step <= 2) if paired else None
                 entry["grad_norm"] = float(torch.nn.utils.clip_grad_norm_(trainable, 1.0, error_if_nonfinite=True))
-                entry["learning_rate"] = LR if args.mode == "smoke" else _lr(step)
+                entry["learning_rate"] = LR if args.mode == "smoke" else _lr(step, cosine_end)
                 for group in optimizer.param_groups:
                     group["lr"] = entry["learning_rate"]
                 optimizer.step()
-                if smoke:
+                if diagnostics is not None:
+                    previous = changes(named, diagnostics, step, entry["learning_rate"],
+                                       optimizer.param_groups[0]["weight_decay"], previous)
+                    entry["gradient_groups"] = previous
+                    if any(g["persistent_zero_gradient"] or g["persistent_no_change"] for g in previous.values()):
+                        print(f"GRADIENT_GROUP_REVIEW rank={rank} step={step}", flush=True)
+                    diagnostics = None
+                if smoke and not paired:
                     entry["updates"] = _touched_groups(groups, before)
+                if smoke:
                     if any(named[name].grad is not None or named[name]._version != version
                            for name, version in frozen.items()):
                         raise RuntimeError("Frozen base or Whisper obtained gradient or changed")
                     entry["no_frozen_grad_or_update"] = True
                 if ddp_check:
                     entry["updated_sha"] = _digest((n, p) for n, p in named.items() if p.requires_grad)["sha256"]
-                    handle.remove()
                 optimizer.zero_grad(set_to_none=True)
                 print(f"SFT_V2_STEP rank={rank} step={step} rows={index} loss={value:.6f}", flush=True)
             ledger.write(json.dumps(entry, allow_nan=False) + "\n")
@@ -253,8 +291,9 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
             "rows": len(rows), "world_size": WORLD, "global_batch": WORLD * ACCUM,
             "saved_steps": [1] if smoke else [s for s in SAVE_STEPS if s <= max_steps], "seed": SEED,
             **({"retain_plan_sha256": sha256(args.retain_plan), "retain_plan_mode": args.retain_plan_mode,
-                "cosine_end": SAVE_STEPS[-1],
+                "cosine_end": cosine_end,
                 "recompute_layers": True} if plans else {}),
+            **({"step0_checkpoint_sha256": STEP0} if paired else {}),
             "manifest": str(args.manifest.resolve()), "manifest_sha256": dataset_sha,
             "model_args": {key: str(value) if key == "device" else value for key, value in model_args.items()},
             "lora_rank": 16, "lora_alpha": 32, "max_new_tokens": NEW_TOKENS, "chunk_samples": CHUNK,
@@ -272,10 +311,19 @@ def main() -> None:
     for key in ("manifest", "output-dir", "whisper-path", "qwen-path", "simulsense-dir"):
         parser.add_argument(f"--{key}", required=True, type=Path)
     parser.add_argument("--retain-plan", type=Path)
-    parser.add_argument("--retain-plan-mode", choices=("mixed", "fixed18"), default="mixed")
+    parser.add_argument("--step0", type=Path, help="Pinned archived common initialization for paired training")
+    parser.add_argument("--retain-plan-mode", choices=("mixed", "fixed0", "fixed18"), default="mixed")
     args = parser.parse_args()
-    if (args.mode in checks or args.retain_plan_mode == "fixed18") and not args.retain_plan:
-        parser.error("Fixed R=18 requires --retain-plan")
+    if (args.mode in (*checks, *ddp_checks) or args.retain_plan_mode != "mixed") and not args.retain_plan:
+        parser.error("Fixed schedules require --retain-plan")
+    if args.mode == "train" and args.retain_plan_mode in ("fixed0", "fixed18"):
+        from stage01.paired_preflight import STEP0
+        if args.step0 is None or sha256(args.step0 / "checkpoint.json") != STEP0:
+            parser.error("Paired training requires the pinned --step0 checkpoint directory")
+        init = json.loads((args.step0 / "checkpoint.json").read_text())
+        for name, digest in init["files_sha256"].items():
+            if sha256(args.step0 / name) != digest:
+                parser.error("Step_0 tensor file mismatch")
     if args.mode in (*checks, *ddp_checks) and args.retain_plan_mode != "fixed18":
         parser.error("R=18 verification requires --retain-plan-mode fixed18")
     if args.retain_plan and args.mode in ("smoke", "reload"):

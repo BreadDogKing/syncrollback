@@ -46,13 +46,20 @@ def gradient_digest(named):
     return _digest(items)["sha256"]
 
 
-def check_ranks(output_dir: Path, world: int, accum: int, expected_lr: float):
+def check_ranks(output_dir: Path, world: int, accum: int, expected_lr: float, manifest):
+    if (world, accum) != (WORLD, ACCUM) or len(manifest) < world * accum:
+        raise ValueError("Expected the production batch layout")
+    batch = smoke_batch(manifest)
+    if set(output_dir.glob("rank_*.jsonl")) != {output_dir / f"rank_{i}.jsonl" for i in range(world)}:
+        raise RuntimeError("Missing or unexpected rank ledger")
     records = []
     for rank in range(world):
         rows = list(map(json.loads, (output_dir / f"rank_{rank}.jsonl").read_text().splitlines()))
         if len(rows) != accum:
             raise RuntimeError("Wrong accumulation count")
         for i, row in enumerate(rows):
+            if row["id"] != batch[i * world + rank]["id"] or row["epoch"] != 0:
+                raise RuntimeError(f"Wrong sample order at rank {rank}, microbatch {i + 1}")
             if (row["sync"] != (i == accum - 1) or row["layer_calls"] < 2 or row["backend"] != "hccl"
                     or row["step"] != 1 or row["microbatch"] != i + 1 or row["fixed"] != 18):
                 raise RuntimeError("Missing fixed18, HCCL, recomputation or no_sync evidence")
@@ -98,6 +105,10 @@ def capture(model, rows, plans):
 
 
 def replay(args, model_args, rows, dataset_sha, world, accum, lr):
+    from stage01.paired_preflight import CONTROL, PLANS
+
+    if dataset_sha != CONTROL or sha256(args.retain_plan) != PLANS["fixed18"]:
+        raise RuntimeError("Unpinned DDP manifest or plan")
     summary = json.loads((args.output_dir / "training_summary.json").read_text())
     checkpoint = args.output_dir / "step_1"
     metadata = json.loads((checkpoint / "checkpoint.json").read_text())
@@ -105,7 +116,7 @@ def replay(args, model_args, rows, dataset_sha, world, accum, lr):
             or summary["manifest_sha256"] != dataset_sha or summary["retain_plan_sha256"] != sha256(args.retain_plan)
             or metadata["optimizer_step"] != 1 or metadata["train_manifest_sha256"] != dataset_sha):
         raise RuntimeError("DDP receipt or checkpoint provenance mismatch")
-    sync = check_ranks(args.output_dir, world, accum, lr)
+    sync = check_ranks(args.output_dir, world, accum, lr, rows)
     plans = load_plans(args.retain_plan, rows, mode="fixed18")
     device = set_local_device(0)
     if device.type != "npu":
