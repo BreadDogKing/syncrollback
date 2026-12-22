@@ -1,0 +1,45 @@
+{
+  "base": "748c783d3d470fa6a2095e37ae46fe496b3c789e",
+  "source_inventory": {
+    "custody": "575a823a29283b5cab3f9cb2e97665f1f66a5b384d6d94a2d509474e5e5dada3",
+    "human_approved": 0,
+    "manifest": "8fb44c0566b08910f97089d2042ce1f293798144f6d160502eb6372c5b41267f",
+    "minimum": 18,
+    "packet": "e2bf1889b4a23b8f3f83fcdeaa90f3db11a252a47778383be9de5a267844aeaf",
+    "pending": 21,
+    "propositions": 21,
+    "samples": 2658720,
+    "source": "0867a7809e68ba4df3febd1a774acc1696d180cb3721ec53fcc05acae5606540",
+    "status": "HOLD",
+    "turns": 186,
+    "windows": 21
+  },
+  "training_authorized": false,
+  "optimizer_updates": 0,
+  "new_model_evaluations": 0,
+  "source_only": true,
+  "first_prefix_samples": 15360,
+  "pad_samples": 7680,
+  "issued_1b": false,
+  "preregistration": "09b4530ab3e1073a80adb6983bf57cf0a9ebe64103d320d63244d5b6fbea9e14",
+  "simulated": {
+    "ranks_per_arm": 8,
+    "wait_steps": [
+      64,
+      128,
+      250
+    ],
+    "wait_ack_count": 16,
+    "production_loop_substituted_optimizer": true,
+    "stop_before_step3": true,
+    "semantic_net_limit": 4,
+    "empty_net_limit": 2,
+    "capped_cases_limit": 2
+  },
+  "cpu": {
+    "snapshot": 364,
+    "warning": "torchvision image extension",
+    "platform": "Linux aarch64 CPU torch 2.6.0",
+    "test_log_sha": "5f36eaef1a849f01fa7115840cd59314c9bf5334ee7f2e5024178c3692de149d"
+  }
+}

@@ -153,17 +153,24 @@ def test_physical_transcription_barrier(tmp_path):
         path = tmp_path/n
         path.write_bytes(csv_bytes([TRANSCRIPT, ["P001", "P001.wav", n, "未知", "低，模糊"]]))
         returns.append((n, path, digest(path.read_bytes())))
+    declarations = {n: dict(listener=n, packet=digest((folder/"1a.zip").read_bytes()),
+                            unseen_full_text=True, unseen_outputs=True, independent=True, heard_audio=True)
+                    for n in ("A", "B")}
+    for bad in ({}, dict(declarations, A=dict(declarations["A"], unseen_full_text=1)),
+                dict(declarations, B=dict(declarations["B"], heard_audio=False))):
+        with pytest.raises(ValueError, match="declaration"):
+            lock_and_release(folder, h, returns, declarations=bad)
     with pytest.raises(ValueError, match="Two distinct"):
-        lock_and_release(folder, h, returns[:1])
+        lock_and_release(folder, h, returns[:1], declarations=declarations)
     with pytest.raises(ValueError, match="Hash"):
-        lock_and_release(folder, h, [returns[0], ("B", returns[1][1], "0"*64)])
+        lock_and_release(folder, h, [returns[0], ("B", returns[1][1], "0"*64)], declarations=declarations)
     assert not (folder/"1b.zip").exists()
-    lock_and_release(folder, h, returns)
+    lock_and_release(folder, h, returns, declarations=declarations)
     with ZipFile(folder/"1b.zip") as z:
         assert b"hidden3" in z.read("decision.csv")
         assert z.read("transcription_lock.sha256").decode() == digest((folder/"1a.lock.json").read_bytes())
     with pytest.raises(FileExistsError):
-        lock_and_release(folder, h, returns)
+        lock_and_release(folder, h, returns, declarations=declarations)
 
 
 def test_fixed0_uses_shared_trainable_graph(monkeypatch):
