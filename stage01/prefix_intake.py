@@ -16,6 +16,27 @@ DECISION = ["匿名号", "音频", "触发词", "线索词", "判定范围", "�
             "完整支持", "竞争义", "信心与原因", "安全方向", "可先说部分", "竞争解释"]
 
 
+KIND = "fresh_isolated_multimodal_process"
+CLAIMS = ("unseen_full_text", "unseen_outputs", "independent", "direct_audio_input")
+
+
+def validate_declaration(d):
+    fields = ("listener", "model", "model_version", "process_id", "issue_nonce")
+    if (not isinstance(d, dict) or d.get("kind") != KIND
+            or any(d.get(k) is not True for k in CLAIMS)
+            or any(not isinstance(d.get(k), str) or d[k] != d[k].strip()
+                   or d[k].lower() in {"", "unknown", "latest", "n/a", "tbd", "未知"} for k in fields)
+            or len(d["issue_nonce"]) != 64 or set(d["issue_nonce"])-set("0123456789abcdef")
+            or "heard_audio" in d):
+        raise ValueError("Invalid native listener declaration")
+
+
+def distinct(declarations):
+    if len(declarations) != 2 or any(len({v[k] for v in declarations}) != 2
+                                     for k in ("listener", "process_id", "issue_nonce")):
+        raise ValueError("Two distinct processes and issues required")
+
+
 def digest(blob):
     return hashlib.sha256(blob).hexdigest()
 
@@ -87,12 +108,9 @@ def lock_and_release(folder: Path, custody_sha: str, returns, *, declarations):
     receipts = []
     for listener, path, pin in returns:
         declaration = declarations[listener]
-        required = dict(listener=listener, packet=custody["packet"], unseen_full_text=True,
-                        unseen_outputs=True, independent=True, heard_audio=True)
-        if (not isinstance(listener, str) or not listener.strip() or listener.strip() != listener
-                or declaration != required or any(declaration[k] is not True for k in
-                ("unseen_full_text", "unseen_outputs", "independent", "heard_audio"))):
-            raise ValueError("Invalid unexposed listener declaration")
+        validate_declaration(declaration)
+        if declaration["listener"] != listener or declaration["packet"] != custody["packet"]:
+            raise ValueError("Wrong listener declaration")
         blob = read_pinned(path, pin)
         rows = list(csv.reader(io.StringIO(blob.decode("utf-8-sig"), newline="")))
         if not listener or not rows or rows[0] != TRANSCRIPT or len(rows) != len(custody["items"])+1:
@@ -101,6 +119,7 @@ def lock_and_release(folder: Path, custody_sha: str, returns, *, declarations):
             if len(r) != 5 or r[:2] != [x["uid"], x["name"]] or not all(t.strip() for t in r[2:]):
                 raise ValueError("Missing transcription, altered layout or reordered row")
         receipts.append(dict(listener=listener, file_sha=pin, declaration=declaration, verified_utc=now()))
+    distinct(list(declarations.values()))
     if receipts[0]["file_sha"] == receipts[1]["file_sha"]:
         raise ValueError("Identical returns require an independence review")
     lock = record(folder/"1a.lock.json", dict(previous=custody_sha, returns=receipts, utc=now()))

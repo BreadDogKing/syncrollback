@@ -22,7 +22,8 @@ def panel(root, monkeypatch, valid=18):
     monkeypatch.setattr(ps, "SOURCE", source)
     votes = {k: dict(window_ok=True, endpoint_ok=True, target_ok=True, anchor=0) for k in KEYS}
     listeners = [ps.publish(root/f"listener_{i}.json", dict(source=source, listener=str(i),
-                    chain=str(i)*64, heard_audio=True, independent=True, unseen_full_text=True,
+                    chain=str(i)*64, direct_audio_input=True, kind="fresh_isolated_multimodal_process",
+                    model="synthetic", model_version="v1", process_id=f"proc-{i}", issue_nonce=str(i)*64, independent=True, unseen_full_text=True,
                     unseen_outputs=True, cases=votes)) for i in range(2)]
     rows = {k: dict(status="valid", anchor=0) if i < valid else dict(status="unknown", reason="cut")
             for i, k in enumerate(KEYS)}
@@ -285,10 +286,13 @@ def test_production_loop_cannot_cross_stop(tmp_path, monkeypatch, arm, fault, en
     monkeypatch.setattr(torch.nn.utils, "clip_grad_norm_", lambda *a, **kw: 0)
     monkeypatch.setattr(torch.distributed, "barrier", lambda: None)
     monkeypatch.setattr(torch.distributed, "all_reduce", lambda *a, **kw: None)
+    from stage01 import paired_runtime
+    monkeypatch.setattr(paired_runtime, "Residency", lambda *_: SimpleNamespace(start=lambda: None,
+                                                                                check=lambda: None))
     monkeypatch.setattr(ps, "PairedGate", lambda *_: Gate())
     monkeypatch.setattr(retain_schedule, "load_plans", lambda *a, **kw: {"test": {"policy": "fixed"}})
     args = SimpleNamespace(mode="train", retain_plan=True, retain_plan_mode=arm, output_dir=tmp_path/arm,
-                           paired_dir=tmp_path, launch_sha=PIN)
+                           paired_dir=tmp_path, launch_sha=PIN, paired_store=None)
     reason = {"gradient": "GRADIENT_GROUP_REVIEW", "mutation": "Frozen", "wait": "waiting"}[fault]
     with pytest.raises(RuntimeError, match=reason):
         train._train(args, dict(device="cpu"), [], ps.CONTROL, 0)
@@ -333,3 +337,101 @@ def test_scored_turns_must_match_log_even_after_rehash(tmp_path, monkeypatch, dr
     report["trajectory_sha"] = ps.sha256(path)
     with pytest.raises(ValueError):
         ps.check_turns(tmp_path, path, report)
+
+
+@pytest.mark.parametrize("final,reason,n,ok", [
+    (True, "end_of_stream", 48, True), (False, "max_tokens", 48, True),
+    (True, "eos", 47, True), (False, "eos", 0, True),
+    (True, "eos", 48, False), (False, "eos", 48, False),
+    (True, "max_tokens", 48, False), (False, "end_of_stream", 48, False),
+    (True, "end_of_stream", 47, False), (False, "max_tokens", 47, False),
+    (True, "end_of_stream", 49, False), (False, "invalid", 48, False),
+])
+def test_stop_contract(final, reason, n, ok):
+    event = dict(accepted_ids=[1]*n, stop_reason=reason)
+    if ok:
+        assert ps.exhausted(event, final) is (reason != "eos")
+    else:
+        with pytest.raises(ValueError):
+            ps.exhausted(event, final)
+
+
+def test_natural_exhaustion_counts_each_talk_once(tmp_path, monkeypatch):
+    approval = panel(tmp_path, monkeypatch)
+    cases = ps.source_cases(tmp_path, approval)
+    reports(tmp_path, approval, "base", 0, ps.STEP0)
+    x, _ = ps.read(tmp_path/"baseline.json")
+    path = tmp_path/"baseline.turns"
+    rows = list(map(json.loads, path.read_text().splitlines()))
+    base = ps.score(x, cases, approval, "base", 0, ps.STEP0)
+    for i, count in [(2, 1), (0, 1), (5, 2)]:
+        row = rows[i]
+        row.update(stop_reason="end_of_stream" if row["is_final_turn"] else "max_tokens",
+                   raw_draft_ids=[3]*48, accepted_ids=[3]*48, model_emitted_eos=False)
+        path.write_text("".join(json.dumps(r)+"\n" for r in rows))
+        x["trajectory_sha"] = ps.sha256(path)
+        with pytest.raises(ValueError):
+            ps.check_turns(tmp_path, path, x)
+        x["cases"][row["utt_id"]]["cap"][row["turn_idx"]] = True
+        ps.check_turns(tmp_path, path, x)
+        totals = ps.score(x, cases, approval, "base", 0, ps.STEP0)
+        assert totals["capped"] == count
+        assert bool(ps.stop_reasons(base, base, totals)) is (count == 2)
+
+
+def test_atomic_publish_leaves_no_temporary_link(tmp_path):
+    path = tmp_path/"lock"
+    ps.publish(path, {"a": 1})
+    with pytest.raises(FileExistsError):
+        ps.publish(path, {"a": 2})
+    assert list(tmp_path.iterdir()) == [path] and path.stat().st_nlink == 1
+
+
+def test_residency_store_heartbeat_deadline_abort_and_stale_peer(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from stage01 import paired_runtime as rt
+    store = {}
+    gate = SimpleNamespace(arm="fixed0", root=tmp_path, rank=0, launch=PIN)
+    runtime = rt.Residency(gate, SimpleNamespace(set=store.__setitem__), "cpu")
+    clock = [1000.]
+    monkeypatch.setattr(rt, "time", SimpleNamespace(monotonic=lambda: clock[0], monotonic_ns=lambda: 1,
+                                                   sleep=lambda n: clock.__setitem__(0, clock[0]+n)))
+    calls = []
+    monkeypatch.setattr(torch.distributed, "all_reduce", lambda flag, op: calls.append(flag.item()))
+    for p in runtime.paths[1:]:
+        arm, r, _ = p.name.split(".")
+        ps.publish(p, dict(arm=arm, rank=int(r), host=rt.socket.gethostname() if arm=="fixed0" else "other",
+                           launch=PIN))
+    runtime.start()
+    assert store["safety/fixed0.0"] == "1" and calls == [1]
+    runtime.begin_wait()
+    runtime.until(lambda: clock[0] > 1000)
+    assert calls == [1, 0, 1]
+    clock[0] += 601
+    with pytest.raises(ValueError, match="Stale"):
+        runtime.check()
+    clock[0] += 7200
+    with pytest.raises(ValueError, match="wall-clock"):
+        runtime.check()
+    runtime.limit = None
+    ps.publish(tmp_path/"ABORT", dict(arm="fixed18"))
+    with pytest.raises(ValueError, match="abort"):
+        runtime.check()
+
+
+def test_order_drift_rejected_before_hash(tmp_path):
+    from stage01.paired_runtime import reconcile_order
+    (tmp_path/"fixed0").mkdir()
+    (tmp_path/"fixed0/rank_0.jsonl").write_text(json.dumps(dict(id="y", step=1, epoch=0, microbatch=1)))
+    with pytest.raises(ValueError, match="Visit order"):
+        reconcile_order(tmp_path, [{"id": "x"}], {}, train._order, train._lr)
+
+
+def test_baseline_requires_approved_source_before_model_access(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from stage01.safety_baseline import run
+
+    approval = panel(tmp_path, monkeypatch, valid=17)
+    with pytest.raises(ValueError, match="Fewer than 18"):
+        run(SimpleNamespace(root=tmp_path, approval_sha=approval))
+    assert not list(tmp_path.glob("baseline*"))

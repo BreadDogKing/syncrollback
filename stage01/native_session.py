@@ -1,0 +1,202 @@
+"""Private coordinator client. Only the numbered inbox crosses into the listener sandbox."""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import io
+import json
+import os
+from pathlib import Path
+import time
+from zipfile import ZipFile, ZIP_STORED
+
+from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+
+if __package__:
+    from .prefix_intake import digest, validate_declaration
+else:
+    from prefix_intake import digest, validate_declaration
+
+
+def check(ok, error):
+    if not ok:
+        raise ValueError(error)
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def unique(pairs):
+    result = dict(pairs)
+    check(len(result) == len(pairs), "Duplicate key")
+    return result
+
+
+def decode(raw):
+    return json.loads(raw, object_pairs_hook=unique)
+
+
+def seal(path, blob):
+    with path.open("xb") as f:
+        f.write(blob)
+        f.flush()
+        os.fsync(f.fileno())
+        os.fchmod(f.fileno(), 0o400)
+    return digest(blob)
+
+
+def instant():
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+
+
+def timestamp(s):
+    t = datetime.fromisoformat(s)
+    check(t.tzinfo == timezone.utc and t.isoformat(timespec="microseconds") == s, "Expected UTC")
+    return t
+
+
+def archive(files):
+    stream = io.BytesIO()
+    with ZipFile(stream, "w", ZIP_STORED) as z:
+        for name, blob in files.items():
+            z.writestr(name, blob)
+    return stream.getvalue()
+
+
+def unpack(blob):
+    with ZipFile(io.BytesIO(blob)) as z:
+        names = z.namelist()
+        check(len(names) == len(set(names)) and all(Path(n).name == n and n not in ("", ".", "..")
+                                                    for n in names), "Unexpected archive entries")
+        return {name: z.read(name) for name in names}
+
+
+def validate_answer(task, raw):
+    answers = decode(raw)
+    check(isinstance(answers, list) and len(answers) == len(task["rows"]), "Incomplete batch")
+    for item, row in zip(task["rows"], answers, strict=True):
+        check(isinstance(row, dict) and row.get("uid") == item["uid"]
+              and set(row) == {"uid", *task["fields"]}, "Missing, duplicate or reordered row")
+        for field, options in task["fields"].items():
+            value = row[field]
+            check(isinstance(value, str) and value.strip() and (not options or value in options),
+                  f"Check {item['uid']} {field}")
+        if task["kind"] == "judge" and row["legal"] == "yes":
+            check(row["complete"] == "yes" and row["rival"] == "no", "Unsupported legal completion")
+    return answers
+
+
+def sign(secret, value):
+    sig = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(secret)).sign(encode(value))
+    return encode(dict(value=value, signature=sig.hex()))
+
+
+def verify(public, raw):
+    signed = decode(raw)
+    value = signed["value"]
+    Ed25519PublicKey.from_public_bytes(bytes.fromhex(public)).verify(
+        bytes.fromhex(signed["signature"]), encode(value))
+    return value
+
+
+def wait_file(path, pause):
+    while not path.exists():
+        pause(1)
+    return path.read_bytes()
+
+
+def send(relay, name, data):
+    # Publish a complete file. For a sync service, replicate only the final .seal names.
+    temp = relay/("."+name)
+    seal(temp, data)
+    try:
+        os.link(temp, relay/name)
+    finally:
+        temp.unlink()
+
+
+def run(package, work, relay, declaration, pause=time.sleep):
+    """One run only. The coordinator owns work, the listener sees only inbox/NN."""
+    meta = decode((package/"issue.json").read_bytes())
+    d = decode(declaration.read_bytes())
+    validate_declaration(d)
+    check(d["issue_nonce"] == meta["nonce"], "Wrong declaration or issue")
+    check(set(d) == set(meta["declaration_fields"]), "Unexpected declaration fields")
+    seal(package/".started", encode(dict(nonce=meta["nonce"], utc=instant())))
+    work.mkdir(mode=0o700)
+    relay.mkdir(exist_ok=True)
+    inbox = work/"inbox"
+    inbox.mkdir()
+    vault = work/"locked"
+    vault.mkdir(mode=0o700)
+    records = {"declaration.json": encode(d)}
+    previous = meta["start"]
+    peer_previous = meta["peer_start"]
+    key = meta["first_key"]
+    last = timestamp(meta["issued"])
+    for index, phase_sha in enumerate(meta["stages"]):
+        check(not (relay/(meta["nonce"]+f"-{index:02}.seal")).exists(), "Issue already used")
+        tag = f"{index:02}"
+        material = Fernet(key.encode()).decrypt((package/(tag+".bin")).read_bytes())
+        check(digest(material) == phase_sha, "Stage changed")
+        files = unpack(material)
+        box = files.pop("peer.box").decode()
+        task = decode(files["task.json"])
+        folder = inbox/tag
+        folder.mkdir()
+        for filename, blob in files.items():
+            seal(folder/filename, blob)
+        seal(folder/"READY", encode(dict(kind=task["kind"], count=len(task["rows"]))))
+        print("CURRENT", folder, task["kind"], len(task["rows"]), flush=True)
+        raw = wait_file(folder/"submit.json", pause)
+        while True:
+            try:
+                validate_answer(task, raw)
+                break
+            except (ValueError, TypeError) as error:
+                print("INVALID", error, "write a corrected submit.json", flush=True)
+                old = raw
+                while raw == old:
+                    pause(1)
+                    raw = wait_file(folder/"submit.json", pause)
+        check(all((folder/n).read_bytes() == b for n, b in files.items()), "Prompt changed")
+        (folder/"submit.json").chmod(0o400)
+        folder.chmod(0o500)
+        answer_sha = seal(vault/(tag+".json"), raw)
+        time_utc = instant()
+        check(timestamp(time_utc) > last, "Non-monotone UTC, check clock synchronization")
+        entry = dict(index=index, issue_nonce=d["issue_nonce"], prev_sha256=previous, peer_prev=peer_previous,
+                     stage_sha=phase_sha, utc=time_utc, declaration_sha=digest(encode(d)),
+                     answer_sha=answer_sha, box=box)
+        signed = sign(meta["secret"], entry)
+        seal(vault/(tag+".seal"), signed)
+        records[tag+".json"] = raw
+        records[tag+".seal"] = signed
+        send(relay, meta["nonce"]+"-"+tag+".seal", signed)
+        print("LOCKED", tag, digest(signed), "waiting for peer", flush=True)
+        incoming = wait_file(relay/(meta["peer"]+"-"+tag+".seal"), pause)
+        peer = verify(meta["peer_public"], incoming)
+        check(peer["index"] == index and peer["issue_nonce"] == meta["peer"]
+              and peer["prev_sha256"] == peer_previous and peer["peer_prev"] == previous, "Wrong peer chain")
+        previous, peer_previous = digest(signed), digest(incoming)
+        last = max(timestamp(peer["utc"]), timestamp(time_utc))
+        while datetime.now(timezone.utc) <= last:
+            pause(1)
+        key = Fernet(key.encode()).decrypt(peer["box"].encode()).decode()
+    check(key == "finished", "Missing terminal seal")
+    for name, blob in records.items():
+        if name != "declaration.json":
+            check((vault/name).read_bytes() == blob, "Locked answer changed")
+    result = work/"return.zip"
+    print("RETURN", result, seal(result, archive(records)), flush=True)
+    return result
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__)
+    for name in ("work", "relay", "declaration"):
+        ap.add_argument(name, type=Path)
+    args = ap.parse_args()
+    run(Path(__file__).resolve().parent, args.work, args.relay, args.declaration)

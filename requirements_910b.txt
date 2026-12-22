@@ -12,3 +12,6 @@ pyyaml>=6.0
 pytest>=8.0.0
 # Optional neural evaluation (install if XCOMET-XL/XXL is enabled):
 # unbabel-comet>=2.2.2
+
+# Native blind intake and its CPU tests
+cryptography>=3.4.8

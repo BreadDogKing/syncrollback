@@ -154,7 +154,9 @@ def test_physical_transcription_barrier(tmp_path):
         path.write_bytes(csv_bytes([TRANSCRIPT, ["P001", "P001.wav", n, "未知", "低，模糊"]]))
         returns.append((n, path, digest(path.read_bytes())))
     declarations = {n: dict(listener=n, packet=digest((folder/"1a.zip").read_bytes()),
-                            unseen_full_text=True, unseen_outputs=True, independent=True, heard_audio=True)
+                            unseen_full_text=True, unseen_outputs=True, independent=True, direct_audio_input=True,
+                            kind="fresh_isolated_multimodal_process", model="synthetic", model_version="v1",
+                            process_id="proc-"+n, issue_nonce=n.lower()*64)
                     for n in ("A", "B")}
     for bad in ({}, dict(declarations, A=dict(declarations["A"], unseen_full_text=1)),
                 dict(declarations, B=dict(declarations["B"], heard_audio=False))):

@@ -246,11 +246,17 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
     if smoke or paired:
         frozen = {name: (param, param._version) for name, param in named.items() if not param.requires_grad}
     args.output_dir.mkdir(parents=True, exist_ok=True)
+    if gate is not None:
+        from stage01.paired_runtime import Residency
+        gate.runtime = Residency(gate, args.paired_store, model_args["device"])
+        gate.runtime.start()
     previous = {}
     path = args.output_dir / f"rank_{rank}.jsonl"
     with _layer_counter(decoder) as calls, path.open("x", encoding="utf-8", buffering=1) as ledger:
         for index, (epoch, row) in enumerate(islice(_order(rows, rank), max_steps * ACCUM), 1):
             step = (index + ACCUM - 1) // ACCUM
+            if gate is not None:
+                gate.runtime.check()
             wav, turns = _audio(row, model)
             update = index % ACCUM == 0
             if ddp_check:
@@ -286,6 +292,8 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
                     group["lr"] = entry["learning_rate"]
                 if smoke or paired:
                     _check_frozen(dict(trainer.named_parameters()), frozen)
+                if gate is not None:
+                    gate.runtime.check()
                 optimizer.step()
                 if diagnostics is not None:
                     previous = changes(named, diagnostics, step, entry["learning_rate"],
@@ -318,6 +326,13 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
                     torch.distributed.barrier()
                     print(f"PAIRED_PASS rank={rank} step={step} sha={digest}", flush=True)
     torch.distributed.barrier()
+    if gate is not None:
+        from stage01.paired_runtime import reconcile_order
+        gate.runtime.finish()
+        if rank == 0:
+            from stage01.paired_safety import publish
+            sha = reconcile_order(gate.root, rows, plans, _order, _lr)
+            publish(args.output_dir/"order_verified.json", dict(launch=gate.launch, per_arm=16000, sha256=sha))
     if rank == 0:
         _write_json(args.output_dir / "training_summary.json", {
             "mode": args.mode, "hostname": socket.gethostname(), "optimizer_steps": max_steps,
@@ -406,11 +421,31 @@ def main() -> None:
     if device.type != "npu":
         raise RuntimeError("NPU is required; CPU fallback forbidden")
     torch.manual_seed(SEED)
-    torch.distributed.init_process_group(backend="hccl")
+    paired = args.mode == "train" and args.retain_plan_mode in ("fixed0", "fixed18")
     try:
+        if paired:
+            from datetime import timedelta
+            timeout = timedelta(seconds=600)
+            rendezvous = torch.distributed.rendezvous("env://", timeout=timeout)
+            store, rid, size = next(rendezvous)
+            store.set_timeout(timeout)
+            args.paired_store = store
+            torch.distributed.init_process_group(backend="hccl", store=store, rank=rid,
+                                                 world_size=size, timeout=timeout)
+        else:
+            torch.distributed.init_process_group(backend="hccl")
         _train(args, {**model_args, "device": device}, rows, dataset_sha, rank)
+    except BaseException:
+        if paired:
+            from stage01.paired_safety import publish
+            try:
+                publish(args.paired_dir/"ABORT", dict(arm=args.retain_plan_mode, rank=rank))
+            except FileExistsError:
+                pass
+        raise
     finally:
-        torch.distributed.destroy_process_group()
+        if torch.distributed.is_initialized():
+            torch.distributed.destroy_process_group()
 
 
 if __name__ == "__main__":
