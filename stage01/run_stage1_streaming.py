@@ -421,7 +421,7 @@ def stream_single_utterance(
             planned_retain_frames = min(
                 max_retain_frames,
                 fixed_ctrl.next_holdback_frames(current_total_frames=S, is_final=False)
-                if fixed_quotas is None else min(S, fixed_quotas[turn_idx]),
+                if fixed_quotas is None else min(max(0, S - 1), fixed_quotas[turn_idx]),
             )
             external_rule_truncated = bool(
                 boundary_decision and boundary_decision.external_rule_truncated
@@ -606,7 +606,10 @@ def run_stage1_dataset(
     fixed_schedule_arm: Optional[str] = None,
     exploration_config_bytes: Optional[bytes] = None,
 ) -> Dict[str, Any]:
-    """Run one full policy over a manifest and write all logs to `output_dir`."""
+    """Run a manifest with an explicit boolean natural_end on every record."""
+    for idx, rec in enumerate(records):
+        if type(rec.get("natural_end")) is not bool:
+            raise ValueError(f"Record {idx} needs an explicit boolean natural_end")
     output_dir.mkdir(parents=True, exist_ok=True)
     omni_path = output_dir / "instances.omnisteval.jsonl"
     audit_path = output_dir / "turn_audit.jsonl"
@@ -647,7 +650,7 @@ def run_stage1_dataset(
             enable_external_tail_truncation=enable_external_tail_truncation,
             max_kv_len=max_kv_len,
             fixed_quotas=row_fixed_quotas,
-            natural_end=rec.get("natural_end", True),
+            natural_end=rec["natural_end"],
         )
         if parameter_row is not None:
             planned = [r["R_frames"] for r in audits]

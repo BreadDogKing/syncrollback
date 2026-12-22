@@ -376,6 +376,7 @@ def test_stage0_and_stage1_full_e2e_pipeline(tmp_path: Path) -> None:
             {
                 "id": f"utt_{idx}",
                 "wav_path": str(wav_p),
+                "natural_end": idx == 0,
                 "source_text": "neural machine translation works well",
                 "target_text": "abcdef",
                 "words": [
@@ -864,7 +865,7 @@ def test_fold_and_measured_quota_cli_receipts(tmp_path, monkeypatch):
     cal = fit_commit_folds(folds, {t: [] for t in folds})
     wav = tmp_path/"speech.wav"
     sf.write(wav, np.zeros(2*15360), 16000)
-    manifest, digest = save("sample.jsonl", dict(id="s", talk="0", wav_path=str(wav), samples=30720))
+    manifest, digest = save("sample.jsonl", dict(id="s", talk="0", wav_path=str(wav), samples=30720, natural_end=True))
     probe, probe_hash = save("test.pt", {})
     _, checkpoint_hash = save("checkpoint.json", {})
     path, pin = save("example.json", dict(

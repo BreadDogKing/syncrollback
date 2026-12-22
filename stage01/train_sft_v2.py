@@ -144,7 +144,13 @@ def _touched_groups(parameters: dict, before: dict | None) -> dict:
 
 
 def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int) -> None:
-    smoke = args.mode == "smoke"
+    ddp_check = args.mode == "ddp_smoke18"
+    smoke = args.mode == "smoke" or ddp_check
+    if ddp_check:
+        from stage01.fixed18_ddp_smoke import capture, gradient_digest, smoke_batch, select_controls
+        from stage01.verify_fixed18 import _digest
+
+        select_controls(smoke_batch(rows))
     plans = None
     trainer_type = MultiTurnLoRA
     if args.retain_plan:
@@ -160,6 +166,16 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
         torch.manual_seed(SEED)
     trainer = trainer_type(model, rank=16, joint_adapter=True)
     ddp = DistributedDataParallel(trainer, device_ids=[rank], broadcast_buffers=False)
+    if ddp_check:
+        decoder = model.llm.get_base_model().model
+        if not decoder.recompute_retain_layers or torch.distributed.get_backend() != "hccl":
+            raise RuntimeError("Expected HCCL and decoder recomputation")
+        calls = []
+
+        def count_layer(_module, _args):
+            calls.append(1)
+
+        handle = decoder.layers[0].register_forward_pre_hook(count_layer)
     named = dict(trainer.named_parameters())
     trainable = [param for param in named.values() if param.requires_grad]
     optimizer = torch.optim.AdamW(trainable, lr=LR, fused=False, foreach=False)
@@ -177,7 +193,10 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
             step = (index + ACCUM - 1) // ACCUM
             wav, turns = _audio(row, model)
             update = index % ACCUM == 0
+            if ddp_check:
+                calls.clear()
             with nullcontext() if update else ddp.no_sync():
+                sync = ddp.require_backward_grad_sync
                 extra = (plans[row["id"]],) if plans else ()
                 loss = ddp(wav, turns, row["natural_end"], *extra)
                 value = float(loss.detach())
@@ -185,6 +204,14 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
                     raise RuntimeError(f"Nonfinite loss at step {step}, rank {rank}, sample {row['id']}")
                 (loss / ACCUM).backward()
             entry = {"id": row["id"], "step": step, "epoch": epoch, "loss": value, "microbatch": index}
+            if ddp_check:
+                if sync != update or len(calls) < 2:
+                    raise RuntimeError("DDP sync or activation recomputation mismatch")
+                entry.update(sync=sync, layer_calls=len(calls), backend=str(torch.distributed.get_backend()),
+                             fixed=plans[row["id"]]["fixed"], natural_end=row["natural_end"],
+                             samples=len(wav), turn_count=len(turns))
+                if index >= ACCUM - 1:
+                    entry["grad_sha"] = gradient_digest(named)
             if plans:
                 entry["policy"] = plans[row["id"]]["policy"]
                 entry["tokens"] = sum(len(ids) + 1 for _, ids in turns)
@@ -193,7 +220,7 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
                 if smoke:
                     entry["gradients"] = _touched_groups(groups, None)
                 entry["grad_norm"] = float(torch.nn.utils.clip_grad_norm_(trainable, 1.0, error_if_nonfinite=True))
-                entry["learning_rate"] = LR if smoke else _lr(step)
+                entry["learning_rate"] = LR if args.mode == "smoke" else _lr(step)
                 for group in optimizer.param_groups:
                     group["lr"] = entry["learning_rate"]
                 optimizer.step()
@@ -203,6 +230,9 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
                            for name, version in frozen.items()):
                         raise RuntimeError("Frozen base or Whisper obtained gradient or changed")
                     entry["no_frozen_grad_or_update"] = True
+                if ddp_check:
+                    entry["updated_sha"] = _digest((n, p) for n, p in named.items() if p.requires_grad)["sha256"]
+                    handle.remove()
                 optimizer.zero_grad(set_to_none=True)
                 print(f"SFT_V2_STEP rank={rank} step={step} rows={index} loss={value:.6f}", flush=True)
             ledger.write(json.dumps(entry, allow_nan=False) + "\n")
@@ -211,7 +241,9 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
                 if rank == 0:
                     save_joint_sft_checkpoint(model, args.output_dir / f"step_{step}", step=step,
                                               manifest_sha256=dataset_sha)
-                    if smoke:
+                    if ddp_check:
+                        _write_json(args.output_dir / "pre_reload18.json", capture(model, smoke_batch(rows), plans))
+                    elif smoke:
                         torch.save(_snapshot(model.eval(), _short_multiturn(rows)), args.output_dir / "pre_reload.pt")
                 torch.distributed.barrier()
     torch.distributed.barrier()
@@ -226,8 +258,8 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
             "manifest": str(args.manifest.resolve()), "manifest_sha256": dataset_sha,
             "model_args": {key: str(value) if key == "device" else value for key, value in model_args.items()},
             "lora_rank": 16, "lora_alpha": 32, "max_new_tokens": NEW_TOKENS, "chunk_samples": CHUNK,
-            "peak_learning_rate": LR, "warmup_steps": None if smoke else WARMUP,
-            "schedule": "constant_smoke" if smoke else "linear_warmup_cosine",
+            "peak_learning_rate": LR, "warmup_steps": None if args.mode == "smoke" else WARMUP,
+            "schedule": "constant_smoke" if args.mode == "smoke" else "linear_warmup_cosine",
         })
     torch.distributed.barrier()
 
@@ -235,7 +267,8 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     checks = ("verify18", "init18", "reload18")
-    parser.add_argument("mode", choices=("smoke", "reload", "train", *checks))
+    ddp_checks = ("ddp_smoke18", "ddp_reload18")
+    parser.add_argument("mode", choices=("smoke", "reload", "train", *checks, *ddp_checks))
     for key in ("manifest", "output-dir", "whisper-path", "qwen-path", "simulsense-dir"):
         parser.add_argument(f"--{key}", required=True, type=Path)
     parser.add_argument("--retain-plan", type=Path)
@@ -243,7 +276,7 @@ def main() -> None:
     args = parser.parse_args()
     if (args.mode in checks or args.retain_plan_mode == "fixed18") and not args.retain_plan:
         parser.error("Fixed R=18 requires --retain-plan")
-    if args.mode in checks and args.retain_plan_mode != "fixed18":
+    if args.mode in (*checks, *ddp_checks) and args.retain_plan_mode != "fixed18":
         parser.error("R=18 verification requires --retain-plan-mode fixed18")
     if args.retain_plan and args.mode in ("smoke", "reload"):
         parser.error("Use verify18 and reload18 to check a fixed18 plan")
@@ -258,7 +291,12 @@ def main() -> None:
 
         verify(args, model_args, dataset_sha)
         return
-    rows = _read_rows(args.manifest, 8000 if args.mode == "train" else 32)
+    rows = _read_rows(args.manifest, 8000 if args.mode in ("train", *ddp_checks) else 32)
+    if args.mode == "ddp_reload18":
+        from stage01.fixed18_ddp_smoke import replay
+
+        replay(args, model_args, rows, dataset_sha, WORLD, ACCUM, _lr(1))
+        return
     if args.mode == "reload":
         summary = json.loads((args.output_dir / "training_summary.json").read_text(encoding="utf-8"))
         if summary["manifest_sha256"] != dataset_sha or summary["optimizer_steps"] != 1:
