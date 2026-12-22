@@ -8,13 +8,15 @@ def check_totals():
     data = json.loads(Path(__file__).with_name("fork_totals.json").read_text())
     assert len(data["bleu"]) == len({row[0] for row in data["bleu"]}) == 12
     for values in data["bleu"]:
-        row = dict(zip(data["bleu_columns"], values, strict=True))
+        assert len(data["bleu_columns"]) == len(values)
+        row = dict(zip(data["bleu_columns"], values))
         assert row["ref_chars"] == 1711 and row["ref_len"] == 1694
         assert row["totals"][0] == row["sys_len"]
         bp = min(1, math.exp(1 - row["ref_len"] / row["sys_len"]))
         assert math.isclose(bp, row["bp"])
         precisions = []
-        for i, (n, total) in enumerate(zip(row["counts"], row["totals"], strict=True), 1):
+        assert len(row["counts"]) == len(row["totals"]) == 4
+        for i, (n, total) in enumerate(zip(row["counts"], row["totals"]), 1):
             assert 0 < n <= total
             precisions.append(100 * n / total)
             assert math.isclose(precisions[-1], row[f"p{i}"])
@@ -23,7 +25,8 @@ def check_totals():
 
     table = {}
     for values in data["comparisons"]:
-        row = dict(zip(data["comparison_columns"], values, strict=True))
+        assert len(data["comparison_columns"]) == len(values)
+        row = dict(zip(data["comparison_columns"], values))
         table[row["comparison"]] = row
         assert sum(row[k] for k in ("rescue", "harm", "both_correct", "both_failed", "unknown")) == row["n"]
         assert row["net"] == row["rescue"] - row["harm"]

@@ -151,11 +151,13 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
         from stage01.retain_schedule import load_plans
         from stage01.retain_sft import RetainLoRA
 
-        plans = load_plans(args.retain_plan, rows)
+        plans = load_plans(args.retain_plan, rows, mode=args.retain_plan_mode)
         trainer_type = RetainLoRA
     # A shorter run must not shorten the original 1000-step cosine schedule.
     max_steps = 1 if smoke else (500 if plans else SAVE_STEPS[-1])
     model = WhisperQwenSTModel.from_simulsense_dir(**model_args)
+    if plans and args.retain_plan_mode == "fixed18":
+        torch.manual_seed(SEED)
     trainer = trainer_type(model, rank=16, joint_adapter=True)
     ddp = DistributedDataParallel(trainer, device_ids=[rank], broadcast_buffers=False)
     named = dict(trainer.named_parameters())
@@ -218,7 +220,8 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
             "mode": args.mode, "hostname": socket.gethostname(), "optimizer_steps": max_steps,
             "rows": len(rows), "world_size": WORLD, "global_batch": WORLD * ACCUM,
             "saved_steps": [1] if smoke else [s for s in SAVE_STEPS if s <= max_steps], "seed": SEED,
-            **({"retain_plan_sha256": sha256(args.retain_plan), "cosine_end": SAVE_STEPS[-1],
+            **({"retain_plan_sha256": sha256(args.retain_plan), "retain_plan_mode": args.retain_plan_mode,
+                "cosine_end": SAVE_STEPS[-1],
                 "recompute_layers": True} if plans else {}),
             "manifest": str(args.manifest.resolve()), "manifest_sha256": dataset_sha,
             "model_args": {key: str(value) if key == "device" else value for key, value in model_args.items()},
@@ -231,20 +234,31 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("smoke", "reload", "train"))
+    checks = ("verify18", "init18", "reload18")
+    parser.add_argument("mode", choices=("smoke", "reload", "train", *checks))
     for key in ("manifest", "output-dir", "whisper-path", "qwen-path", "simulsense-dir"):
         parser.add_argument(f"--{key}", required=True, type=Path)
     parser.add_argument("--retain-plan", type=Path)
+    parser.add_argument("--retain-plan-mode", choices=("mixed", "fixed18"), default="mixed")
     args = parser.parse_args()
-    if args.retain_plan and args.mode != "train":
-        parser.error("--retain-plan is for training only")
+    if (args.mode in checks or args.retain_plan_mode == "fixed18") and not args.retain_plan:
+        parser.error("Fixed R=18 requires --retain-plan")
+    if args.mode in checks and args.retain_plan_mode != "fixed18":
+        parser.error("R=18 verification requires --retain-plan-mode fixed18")
+    if args.retain_plan and args.mode in ("smoke", "reload"):
+        parser.error("Use verify18 and reload18 to check a fixed18 plan")
     sys.modules.setdefault("bitsandbytes", None)
     if socket.gethostname().split(".", 1)[0] == EXCLUDED_NODE:
         raise RuntimeError(f"Refusing execution on {EXCLUDED_NODE}")
-    rows = _read_rows(args.manifest, 8000 if args.mode == "train" else 32)
     dataset_sha = sha256(args.manifest)
     model_args = {**PROTOCOL, **{key: str(getattr(args, key))
                                 for key in ("whisper_path", "qwen_path", "simulsense_dir")}}
+    if args.mode in checks:
+        from stage01.verify_fixed18 import verify
+
+        verify(args, model_args, dataset_sha)
+        return
+    rows = _read_rows(args.manifest, 8000 if args.mode == "train" else 32)
     if args.mode == "reload":
         summary = json.loads((args.output_dir / "training_summary.json").read_text(encoding="utf-8"))
         if summary["manifest_sha256"] != dataset_sha or summary["optimizer_steps"] != 1:

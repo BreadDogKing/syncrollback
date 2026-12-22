@@ -140,7 +140,8 @@ def stream_single_utterance(
     observer: Optional[FastDOAObserver] = None,
     fixed_mean_frames: float = 15.0,
     max_retain_frames: int = 35,
-    enable_external_tail_truncation: bool = True,
+    enable_external_tail_truncation: bool = False,
+    natural_end: bool = True,
     max_kv_len: Optional[int] = None,
     clause_flush_silence_frames: int = 30,
     word_intervals: Optional[Sequence[Sequence[int]]] = None,
@@ -153,6 +154,8 @@ def stream_single_utterance(
     coverage_options: Optional[dict] = None,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
     """Run one full streaming utterance/talk and return `(omnisteval_instance, turn_audit_rows)`."""
+    if type(natural_end) is not bool:
+        raise ValueError("natural_end must identify a real end or a cropped window")
     sr = model.sample_rate
     spf = model.samples_per_frame  # 320 samples = 20 ms
     chunk_samples = max(spf, int(round(sr * (chunk_ms / 1000.0))))
@@ -219,6 +222,8 @@ def stream_single_utterance(
     while cursor < total_samples or (turn_idx == 0 and total_samples == 0):
         next_cursor = min(total_samples, cursor + chunk_samples)
         is_final_turn = next_cursor >= total_samples
+        # The last window always drains audio. A crop must not signal the end of speech.
+        speech_ended = is_final_turn and natural_end
         new_samples = next_cursor - cursor
 
         # Exact LLM input span for this turn: `[cursor - carried_samples, next_cursor)`
@@ -290,7 +295,7 @@ def stream_single_utterance(
         draft_out = model.draft_turn(
             state=state, adapted_speech_embeds=draft_embeds,
             observer=observer if observe_draft else None,
-            max_new_tokens=max_new_tokens, is_final_turn=is_final_turn,
+            max_new_tokens=max_new_tokens, is_final_turn=speech_ended,
             source_frame_start=source_frame_start,
         )
         if int(draft_out.num_audio_frames_in_turn) != int(draft_embeds.shape[1]):
@@ -464,7 +469,7 @@ def stream_single_utterance(
             audio_source_start_sample=source_start_sample,
             samples_per_frame=spf,
             max_kv_len=max_kv_len,
-            **({"is_final_turn": is_final_turn} if getattr(model, "explicit_end_of_speech", False) else {}),
+            **({"is_final_turn": speech_ended} if getattr(model, "explicit_end_of_speech", False) else {}),
         )
 
         synchronize_device(model.device)
@@ -503,7 +508,7 @@ def stream_single_utterance(
                 "policy": policy,
                 "turn_idx": turn_idx,
                 "is_final_turn": is_final_turn,
-                "end_of_speech_prompt": is_final_turn and getattr(model, "explicit_end_of_speech", False),
+                "end_of_speech_prompt": speech_ended and getattr(model, "explicit_end_of_speech", False),
                 "chunk_start_ms": 1000.0 * (cursor / float(sr)),
                 "chunk_end_ms": chunk_end_ms,
                 "num_audio_frames_in_turn": S,
@@ -586,7 +591,7 @@ def run_stage1_dataset(
     observer: Optional[FastDOAObserver] = None,
     fixed_mean_frames: float = 15.0,
     max_retain_frames: int = 35,
-    enable_external_tail_truncation: bool = True,
+    enable_external_tail_truncation: bool = False,
     max_kv_len: Optional[int] = None,
     streaming_prompt_mode: str = "standard",
     probe_trigger: float = 0.5,
@@ -642,6 +647,7 @@ def run_stage1_dataset(
             enable_external_tail_truncation=enable_external_tail_truncation,
             max_kv_len=max_kv_len,
             fixed_quotas=row_fixed_quotas,
+            natural_end=rec.get("natural_end", True),
         )
         if parameter_row is not None:
             planned = [r["R_frames"] for r in audits]
@@ -747,7 +753,9 @@ def main() -> None:
         help="Path to selective_retain turn_audit.jsonl to auto-match actual LLM-input old frames!",
     )
     parser.add_argument("--max-retain-frames", type=int, default=35)
-    parser.add_argument("--disable-external-truncation", action="store_true")
+    truncation = parser.add_mutually_exclusive_group()
+    truncation.add_argument("--disable-external-truncation", action="store_true")
+    truncation.add_argument("--enable-external-truncation", action="store_true")
     parser.add_argument("--max-kv-len", type=int, default=0)
     parser.add_argument("--multiturn-adapter-dir", default="")
     parser.add_argument("--joint-sft-checkpoint", default="")
@@ -765,6 +773,8 @@ def main() -> None:
     parser.add_argument("--whisper-left-context-ms", type=int, default=-1)
     parser.add_argument("--whisper-do-normalize", action="store_true")
     args = parser.parse_args()
+    if args.policy not in ROLLBACK_POLICIES:
+        args.disable_external_truncation = not args.enable_external_truncation
 
     exploration_config_bytes = None
     if args.exploration_config_json or args.exploration_config_sha256:

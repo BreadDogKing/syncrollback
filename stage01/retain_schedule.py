@@ -53,9 +53,17 @@ def verify_schedule(ends: Sequence[int], rows: list[dict]) -> None:
         raise ValueError("Retain schedule drift")
 
 
-def load_plans(path, manifest: list[dict]) -> dict[str, dict]:
+def load_plans(path, manifest: list[dict], *, mode: str = "mixed") -> dict[str, dict]:
+    """Use the original mix by default. Only the check-only entry accepts a small fixed plan."""
     import json
+    import re
     from collections import Counter
+    if mode not in {"mixed", "fixed18", "verify18"}:
+        raise ValueError("Unknown retain plan mode")
+    if mode == "fixed18" and len(manifest) != 8000:
+        raise ValueError("Fixed R=18 training needs 8000 rows")
+    if mode == "verify18" and not 2 <= len(manifest) <= 32:
+        raise ValueError("Verification requires 2 to 32 rows")
     plans = {}
     with path.open() as stream:
         for line, row in zip(stream, manifest, strict=True):
@@ -66,13 +74,21 @@ def load_plans(path, manifest: list[dict]) -> dict[str, dict]:
             verify_schedule([t["end_sample"] for t in row["turns"]], plan["turns"])
             if plan["samples"] != plan["turns"][-1]["end"]:
                 raise ValueError("Sample count drift")
-            if plan["policy"] in ("zero", "fixed"):
+            if mode != "mixed":
+                if (plan["policy"] != "fixed" or type(plan["fixed"]) is not int or plan["fixed"] != 18
+                        or type(row["natural_end"]) is not bool
+                        or plan.get("natural_end", row["natural_end"]) is not row["natural_end"]
+                        or not re.fullmatch("[0-9a-f]{64}", plan["pcm_sha256"])
+                        or row.get("pcm_sha256", plan["pcm_sha256"]) != plan["pcm_sha256"]
+                        or any(t["retain"] != 18 for t in plan["turns"][:-1])):
+                    raise ValueError("Invalid fixed R=18 plan")
+            elif plan["policy"] in ("zero", "fixed"):
                 quota = plan["fixed"]
                 if quota not in (range(4, 11) if plan["policy"] == "fixed" else (0,)):
                     raise ValueError("Invalid fixed quota")
                 if any(t["retain"] != quota for t in plan["turns"][:-1]):
                     raise ValueError("Nonconstant quota")
             plans[uid] = plan
-    if Counter(p["policy"] for p in plans.values()) != {"zero": 2400, "fixed": 2400, "c2": 3200}:
+    if mode == "mixed" and Counter(p["policy"] for p in plans.values()) != {"zero": 2400, "fixed": 2400, "c2": 3200}:
         raise ValueError("Incorrect training mix")
     return plans

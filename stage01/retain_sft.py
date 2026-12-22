@@ -128,8 +128,14 @@ class RetainLoRA(MultiTurnLoRA):
         super().__init__(backbone, rank=rank, joint_adapter=joint_adapter)
         self.backbone.llm.get_base_model().model.recompute_retain_layers = True
 
-    def forward(self, wav: np.ndarray, turns: TurnTargets, natural_end: bool, plan: dict) -> torch.Tensor:
+    def forward(self, wav: np.ndarray, turns: TurnTargets, natural_end: bool, plan: dict, *,
+                return_evidence: bool = False):
         if audio_digest(wav) != plan["pcm_sha256"]:
             raise ValueError("Training audio changed")
-        tree = build_tree(*encode_turns(self.backbone, wav, turns, natural_end, plan["turns"]))
-        return F.cross_entropy(tree_logits(self.backbone, tree).float(), tree.labels)
+        system, parts = encode_turns(self.backbone, wav, turns, natural_end, plan["turns"])
+        tree = build_tree(system, parts)
+        logits = tree_logits(self.backbone, tree)
+        loss = F.cross_entropy(logits.float(), tree.labels)
+        if return_evidence:
+            return loss, system, parts, tree, logits
+        return loss
