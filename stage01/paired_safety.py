@@ -11,6 +11,7 @@ import time
 
 from proposed_modules.joint_sft_checkpoint import FILES, sha256
 from stage01.paired_preflight import CONTROL, STEP0
+from stage01.prefix_intake import distinct, validate_declaration
 from stage01.check_safety_source import MANIFEST, SOURCE, audit
 
 MILESTONES = (64, 128, 250)
@@ -50,10 +51,13 @@ def publish(path, value):
     """Atomic no-clobber publication on one shared filesystem."""
     temp = path.with_name("." + path.name + "." + secrets.token_hex(16))
     with temp.open("x", encoding="utf-8") as out:
-        json.dump(value, out, sort_keys=True, ensure_ascii=False, allow_nan=False)
-        out.flush()
-        os.fsync(out.fileno())
-    os.link(temp, path)
+        try:
+            json.dump(value, out, sort_keys=True, ensure_ascii=False, allow_nan=False)
+            out.flush()
+            os.fsync(out.fileno())
+            os.link(temp, path)
+        finally:
+            temp.unlink()
     return sha256(path)
 
 
@@ -66,11 +70,11 @@ def source_cases(folder, approval_sha):
     votes = []
     for i, digest in enumerate(review["listeners"]):
         v, _ = read(folder/f"listener_{i}.json", digest)
-        require(v["source"] == SOURCE and v["listener"].strip() and
-                all(v[k] is True for k in ("unseen_full_text", "unseen_outputs", "heard_audio", "independent")),
-                "Missing independent source declaration")
+        validate_declaration(v)
+        require(v["source"] == SOURCE, "Source mismatch")
         pin(v["chain"])
         votes.append(v)
+    distinct(votes)
     require(len(votes) == 2 and len({v["listener"].strip() for v in votes}) == 2
             and len({v["chain"] for v in votes}) == 2, "Two independent returns required")
     keys = [f"A{i:02}" for i in range(1, 22)]
@@ -97,6 +101,20 @@ def source_cases(folder, approval_sha):
     return cases
 
 
+def exhausted(event, final):
+    ids = event.get("accepted_ids")
+    require(isinstance(ids, list), "Missing accepted tokens")
+    n = len(ids)
+    limit = POLICY["max_new_tokens"]
+    reason = event.get("stop_reason")
+    require((reason == "eos" and n < limit)
+            or (reason == ("end_of_stream" if final else "max_tokens") and n == limit),
+            "Stop reason/token count mismatch")
+    require(event.get("model_emitted_eos", reason == "eos") is (reason == "eos")
+            and event.get("raw_draft_tokens", n) == n, "Draft stop metadata mismatch")
+    return reason != "eos"
+
+
 def check_turns(root, path, report):
     raw = path.read_bytes()
     require(hashlib.sha256(raw).hexdigest() == pin(report["trajectory_sha"]), "Trajectory drift")
@@ -115,11 +133,8 @@ def check_turns(root, path, report):
                         and event["actual_resubmitted_old_frames"] == (18 if t else 0)
                         and event["external_rule_truncated"] is False
                         and event["raw_draft_ids"] == event["accepted_ids"]
-                        and event["stop_reason"] in ("max_tokens", "eos")
-                        and len(event["accepted_ids"]) <= 48
-                        and (event["stop_reason"] != "max_tokens" or len(event["accepted_ids"]) == 48)
                         and row["body"][t] is bool(event["accepted_text"].strip())
-                        and row["cap"][t] is (event["stop_reason"] == "max_tokens"), "Turn evidence drift")
+                        and row["cap"][t] is exhausted(event, t == last), "Turn evidence drift")
     require(next(turns, None) is None, "Extra turn evidence")
 
 
@@ -195,6 +210,7 @@ class PairedGate:
         check_turns(root, root/"baseline.turns", base)
         self.previous = self.launch
         self.index = 0
+        self.runtime = None
 
     def _arrivals(self, step, folder):
         ready = {}
@@ -241,16 +257,24 @@ class PairedGate:
             publish(folder/(self.arm+".ready"), dict(launch=self.launch, previous=self.previous,
                     step=step, arm=self.arm, nonce=secrets.token_hex(32),
                     checkpoint=snapshot(self.root, self.arm, step)))
-        while not (folder/"decision.json").is_file():
-            pause(5)
+        def until(ready):
+            if self.runtime is not None:
+                self.runtime.until(ready)
+            else:
+                while not ready():
+                    pause(5)
+
+        if self.runtime is not None:
+            self.runtime.begin_wait()
+        until(lambda: (folder/"decision.json").is_file())
         digest = self.verify(step)
         publish(folder/f"{self.arm}.{self.rank}.ack", dict(decision=digest))
-        for arm in ARMS:
-            for rank in range(8):
-                path = folder/f"{arm}.{rank}.ack"
-                while not path.is_file():
-                    pause(5)
-                require(read(path)[0] == dict(decision=digest), "Ranks disagree on decision")
+        acks = [folder/f"{a}.{r}.ack" for a in ARMS for r in range(8)]
+        until(lambda: all(p.is_file() for p in acks))
+        for path in acks:
+            require(read(path)[0] == dict(decision=digest), "Ranks disagree on decision")
+        if self.runtime is not None:
+            self.runtime.limit = None
         require(self.verify(step) == digest, "Decision changed during rendezvous")
         self.previous = digest
         self.index += 1
