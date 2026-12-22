@@ -310,7 +310,8 @@ def test_full_stream_matches_independent_saved_inputs_and_receipts():
     policy = "sync_rollback_full"
     _, live = stream_single_utterance(
         model, np.zeros(5*15360, dtype=np.float32), policy=policy, tgt_lang="zh",
-        utt_id="synthetic", chunk_ms=960, probe=model, observer=object())
+        utt_id="synthetic", chunk_ms=960, probe=model, observer=object(),
+        enable_external_tail_truncation=True)
     offline = list(replay_semantic_turns(json.loads(json.dumps(fixtures)), policy=policy))
     receipts = []
     for i, (row, replay, exp) in enumerate(zip(live, offline, expected, strict=True)):

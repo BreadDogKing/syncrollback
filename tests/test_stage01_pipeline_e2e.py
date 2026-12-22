@@ -225,6 +225,26 @@ def test_all_policies_apply_the_same_external_tail_truncation_rule():
         assert first_turn["external_rule_truncated"] is True
 
 
+@pytest.mark.parametrize("policy", ["no_retain", "fixed_holdback", "semantic_only", "sync_holdback_no_trunc"])
+def test_default_policies_disable_external_text_truncation(policy):
+    wav = np.zeros(15360 + 8 * 320, dtype=np.float32)
+    model = _FakeStreamingModel() if policy == "no_retain" else _SemanticStreamingModel()
+    _, audits = stream_single_utterance(
+        model, wav, utt_id=f"default-{policy}", tgt_lang="zh",
+        policy=policy, chunk_ms=960,
+        probe=_TailTruncationProbe(), observer=object())
+    assert all(not turn["external_rule_truncated"] for turn in audits)
+    assert all(turn["accepted_ids"] == turn["raw_draft_ids"] for turn in audits)
+
+
+def test_full_policy_cannot_silently_cut_when_disabled():
+    with pytest.raises(ValueError, match="requires draft truncation"):
+        stream_single_utterance(
+            _SemanticStreamingModel(), np.zeros(15360 + 320, dtype=np.float32),
+            utt_id="rollback-default", tgt_lang="zh", policy="sync_rollback_full",
+            chunk_ms=960, probe=_TailTruncationProbe(), observer=object())
+
+
 def test_budget_match_counts_old_frames_received_on_final_input(tmp_path: Path):
     audit_path = tmp_path / "turn_audit.jsonl"
     audit_path.write_text(
