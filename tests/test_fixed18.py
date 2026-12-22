@@ -134,3 +134,66 @@ def test_gradient_check_is_per_group():
         b.grad.fill_(val)
         with pytest.raises(RuntimeError):
             _touched_groups(params, None)
+
+
+@pytest.mark.parametrize("frames,quota,expected", [(1, 18, 0), (2, 2, 1), (18, 18, 17), (19, 18, 18)])
+def test_explicit_fixed_quota_reserves_one_frame(frames, quota, expected):
+    from test_stage01_pipeline_e2e import _FakeStreamingModel
+
+    model = _FakeStreamingModel()
+    _, audits = stream_single_utterance(
+        model, np.zeros(2 * frames * 320, dtype=np.float32), utt_id="tiny", tgt_lang="zh",
+        policy="fixed_holdback", fixed_quotas=[quota], chunk_ms=frames * 20)
+    assert [a["R_frames"] for a in audits] == [expected, 0]
+    assert model.committed_audio_frames == [frames - expected, frames + expected]
+    assert audits[1]["actual_resubmitted_old_frames"] == expected
+
+
+@pytest.mark.parametrize("fields", [{}, {"natural_end": None}, {"natural_end": 1}, {"natural_end": "false"}])
+def test_manifest_requires_explicit_end_before_loading_audio(tmp_path, fields):
+    from stage01.run_stage1_streaming import run_stage1_dataset
+    from test_stage01_pipeline_e2e import _FakeStreamingModel
+
+    with pytest.raises(ValueError, match="natural_end"):
+        run_stage1_dataset(_FakeStreamingModel(), [dict(id="missing", **fields)],
+                           output_dir=tmp_path / "invalid", tgt_lang="zh", policy="no_retain")
+
+
+def test_fixed18_smoke_uses_first_global_batch_and_long_control():
+    from stage01.fixed18_ddp_smoke import smoke_batch, select_controls
+    from stage01.train_sft_v2 import _order
+
+    rows = [dict(id=i) for i in range(80)]
+    batch = smoke_batch(rows)
+    assert len({r["id"] for r in batch}) == len(batch) == 32
+    for rank in range(8):
+        stream = _order(rows, rank)
+        assert batch[rank::8] == [next(stream)[1] for _ in range(4)]
+    long = dict(natural_end=True, turns=[dict(target_text=t, end_sample=(i + 1) * CHUNK)
+                                         for i, t in enumerate(["x"] * 17 + ["", "", "z"])])
+    short = dict(natural_end=False, turns=long["turns"][:3])
+    assert select_controls([short, long]) == [long, short]
+    with pytest.raises(ValueError):
+        select_controls([long])
+    with pytest.raises(ValueError):
+        select_controls([dict(long, turns=long["turns"][:18]), short])
+
+
+def test_fixed18_rejects_unsynced_gradients(tmp_path):
+    from stage01.fixed18_ddp_smoke import check_ranks
+    from stage01.train_sft_v2 import _lr
+
+    def record(rank, final):
+        rows = [dict(id=rank * 4 + i, step=1, microbatch=i+1, backend="hccl", fixed=18, layer_calls=2,
+                     sync=i == 3, learning_rate=_lr(1), grad_sha=rank if i < 3 else final, updated_sha="same")
+                for i in range(4)]
+        (tmp_path / f"rank_{rank}.jsonl").write_text("".join(json.dumps(x) + "\n" for x in rows))
+
+    for rank in range(8):
+        record(rank, "reduced")
+    assert check_ranks(tmp_path, 8, 4, _lr(1))["local_variants"] == 8
+    with pytest.raises(RuntimeError, match="Warmup drift"):
+        check_ranks(tmp_path, 8, 4, 3e-5)
+    record(4, "different")
+    with pytest.raises(RuntimeError, match="Gradient sync"):
+        check_ranks(tmp_path, 8, 4, _lr(1))
