@@ -78,7 +78,7 @@ def answer(folder, unknown, mapping):
                    answer_sha256=ns.digest(result), binding=binding, transport_bytes=len(raw))
     from stage01.native_batches import acp_frame, log_evidence
     frame = acp_frame(raw, "sid")
-    log = "Trace: example-trace ResponseID: "+receipt["call_id"]
+    log = "keyringAuth success\nstreamGenerateContent Trace: example-trace ResponseID: "+receipt["call_id"]
     receipt.update(transport_bytes=len(frame), acp=dict(transport="agy-acp-stdio-v1", runtime_model=binding["model"],
                    session="sid", tools=0, stopReason="end_turn", errors=[], scanned=True, ids=log_evidence(log),
                    log=log, log_sha256=ns.digest(log.encode()), raw_log_sha256=ns.digest(log.encode()),

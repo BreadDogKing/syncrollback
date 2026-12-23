@@ -84,8 +84,6 @@ def acp_log(path):
     raw = path.read_bytes()
     text = raw.decode("utf-8", errors="replace")
     ids = log_evidence(text)
-    if re.search(r"mediaresolve|errorreport\.go", text, re.I):
-        raise ValueError("Upstream ACP media error")
     return text, ids
 
 
@@ -123,13 +121,13 @@ def invoke(request, binding, attempt, executable, timeout):
                        None, updates, chunks, tools)
             session = new.get("sessionId")
             check(isinstance(session, str) and session.strip(), "ACP session missing")
-            current = (new.get("models") or {}).get("currentModelId")
-            for c in new.get("configOptions") or []:
-                if c.get("category") == "model" or c.get("id") == "model":
-                    current = c.get("currentValue")
+            observed_id = (new.get("models") or {}).get("currentModelId")
+            option = next((c for c in new.get("configOptions") or []
+                           if c.get("category") == "model" or c.get("id") == "model"), None)
+            current = option.get("currentValue") if option else observed_id
+            thought = next((c.get("currentValue") for c in new.get("configOptions") or []
+                            if c.get("id") == "thought_level"), None)
             if current != binding["model"]:
-                option = next((c for c in new.get("configOptions") or []
-                               if c.get("category") == "model" or c.get("id") == "model"), None)
                 if option:
                     reply = call(proc, events, 4, "session/set_config_option",
                                  dict(sessionId=session, configId=option["id"], value=binding["model"]),
@@ -159,8 +157,10 @@ def invoke(request, binding, attempt, executable, timeout):
     _, ids = acp_log(log)
     usage = token_usage(result, updates)
     check(result.get("stopReason") == "end_turn" and not tools, "Incomplete turn")
-    projection = "Trace: "+ids["trace"]+"\nResponseID: "+ids["response_id"]
-    evidence = dict(transport="agy-acp-stdio-v1", session=session, runtime_model=current, scanned=True,
+    projection = ("keyringAuth success\nstreamGenerateContent Trace: "+ids["trace"]+
+                  " ResponseID: "+ids["response_id"])
+    evidence = dict(transport="agy-acp-stdio-v1", session=session, runtime_model=current,
+                    observed_model_id=observed_id, thought_level=thought, scanned=True,
                     agent=init.get("agentInfo"), tools=0, stopReason="end_turn", errors=[],
                     usage={k: usage[k] for k in ("inputTokens", "outputTokens")},
                     frame_sha256=digest(request_frame), raw_log_sha256=digest(log.read_bytes()),

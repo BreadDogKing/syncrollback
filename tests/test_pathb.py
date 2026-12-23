@@ -26,7 +26,7 @@ for blob in sys.stdin.buffer:
         send(id=i,result=dict(sessionId="sid",models=dict(currentModelId="fixture-engine")))
     if i == 3:
         mode = os.environ.get("SIM_FAILURE")
-        log.write_text("Trace: xyz123 ResponseID: "+uuid.uuid4().hex+(" mediaresolve" if mode=="log" else ""))
+        log.write_text("keyringAuth success\nstreamGenerateContent Trace: xyz123 ResponseID: "+uuid.uuid4().hex+(" mediaresolve" if mode=="log" else ""))
         (log.parent/"observed").write_text(str(len(blob)))
         if mode=="empty":
             send(id=i,result=dict(stopReason="end_turn"))

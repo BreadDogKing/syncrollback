@@ -49,5 +49,12 @@ x,y = a["tasks"][0],b["tasks"][0]
 if len(b["tasks"])!=1 or y.get("maxRetry")!=0 or y.get("replicas")!=2: raise ValueError("Task policy drift")
 for k in ("activeDeadlineSeconds","restartPolicy"):
     if x["template"]["spec"][k]!=y["template"]["spec"].get(k): raise ValueError("Pod policy drift")
+for field in ("requests", "limits"):
+    expected = x["template"]["spec"]["containers"][0].get("resources", {}).get(field)
+    actual = y["template"]["spec"]["containers"][0].get("resources", {}).get(field)
+    if expected != actual: raise ValueError("Scheduler changed container resources")
+expected_affinity = x["template"]["spec"].get("affinity", {}).get("podAntiAffinity", {}).get("requiredDuringSchedulingIgnoredDuringExecution", [])
+actual_affinity = y["template"]["spec"].get("affinity", {}).get("podAntiAffinity", {}).get("requiredDuringSchedulingIgnoredDuringExecution", [])
+if expected_affinity != actual_affinity: raise ValueError("Scheduler changed pod anti-affinity")
 PYTHON
 kubectl create -f "$root/submission/job.json" -o name | tee "$root/submission/submit.log"

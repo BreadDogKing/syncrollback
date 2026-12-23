@@ -1,6 +1,7 @@
 """Synthetic filesystem and CPU checks only. No actual optimizer updates or inference."""
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 import time
 
 import pytest
@@ -193,7 +194,7 @@ def test_durable_before_collective_stop(tmp_path, monkeypatch, mode):
         groups["lora_A"][mode] = True
     entry = dict(step=2, gradient_groups=groups)
     order = []
-    fsync = ps.os.fsync
+    fsync = os.fsync
 
     def sync(fd):
         fsync(fd)

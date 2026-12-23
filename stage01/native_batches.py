@@ -112,8 +112,25 @@ def acp_frame(raw, session):
 
 def log_evidence(log):
     import re
-    if not isinstance(log, str) or re.search(r"mediaresolve|errorreport\.go", log, re.I):
+    if not isinstance(log, str):
         raise ValueError("ACP upstream error")
+    lines = log.splitlines()
+    auth_lines = [i for i, line in enumerate(lines) if re.search(r"keyringAuth|oauth.*success|success.*oauth", line, re.I)]
+    stream_lines = [i for i, line in enumerate(lines) if re.search(r"streamGenerateContent", line, re.I)]
+    if not auth_lines or not stream_lines:
+        raise ValueError("Missing successful ACP authentication or streamGenerateContent")
+    auth_at = auth_lines[-1]
+    for i, line in enumerate(lines):
+        if re.search(r"mediaresolve", line, re.I):
+            raise ValueError("ACP upstream media error")
+        if re.search(r"errorreport\.go", line, re.I):
+            warmup = ("You are not logged into Antigravity" in line and i < auth_at)
+            if not warmup:
+                raise ValueError("ACP upstream error")
+    if stream_lines[-1] < auth_at:
+        raise ValueError("streamGenerateContent preceded successful authentication")
+    if not re.search(r"trace(?:[ _-]?id)?", "\n".join(lines[stream_lines[-1]:]), re.I) or not re.search(r"response[ _-]?id", "\n".join(lines[stream_lines[-1]:]), re.I):
+        raise ValueError("Missing stream Trace or ResponseID")
     ids = {}
     for key, pattern in (("trace", r"trace(?:[ _-]?id)?"), ("response_id", r"response[ _-]?id")):
         matches = re.findall(r'(?i)\b'+pattern+r'''["']?\s*(?:[:=]|\s)\s*["']?([a-z0-9._:/+-]{4,})''', log)
