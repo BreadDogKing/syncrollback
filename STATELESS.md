@@ -6,40 +6,22 @@
 
 依据双评审员联合通知，两路在 CURRENT 09 遇到 25,165,824 字节媒体上限。双方均只锁存了 00–08，合计 18 份回执。没有完整回传，不计算有效数。第一路会话退出带停子客户端，第二路压缩请求也失败且保留现场。第二路进程状态只代表原核验时刻。附件历史、编码和批大小都会影响失败位置。这里的 08 链头引自通知，执行者未重新读取封存材料。
 
-本次没有重判、重签、续接、作废、重新签发正式包或调用真实回传收集。旧客户端、旧目录、真实 RELAY 及任一老包都不能用于演练。新的 CLI 拒绝生产签发，收集器拒绝旧格式。只读工具 stage01.native_audit 在获得保管方明确授权后可按独立核准的公开登记表、双链头与授权文件散列检查恰好 18 条原始签名、阶段摘要、两路前序和 UTC。登记表需包含 issued 和按原路序排列的 lanes，每路含原 nonce、public、start、stages 摘要列表。授权文件须指定 action=VERIFY_PREFIX_ONLY、custodian、heads、roster_sha256。该检查不解密材料，也不授权恢复。即使检查通过，恢复仍需保管方批准、原始快照与声明核对和专门的版本迁移。未实现自动续接。若不能续接，只能由保管方决定是否作废重发。
+项目所有者已裁定，旧 00–08 只读存证后永久封存作废。无续接迁移、重签或旧包原地修补。stage01.native_audit 从原签发登记重算每路 start，核验 18 份回执的 Ed25519 签名、两路前序、阶段摘要、单调 UTC、同路声明散列恒定、answer_sha 格式及签名绑定、box 与原登记的字节摘要和双链头。仅当在保管端提供两份 locked 只读副本时才另算答案原字节摘要，不解析答案。缺原件时不得把签发登记或模拟验签当作真实验签。运行方式见[本次交付](PATH_B.md)。
 
 ## 无状态协议
 
 每路保持同一个已声明的实际模型及版本。每批新建独立的零历史调用，绝不携带前一批内容、协调会话、对端日志、旧音频或前轮附件。协调端的 process_id 只表示一条调度通路。每批另需全局唯一 call_id、实际模型及版本、零历史条数、fresh_process 和 direct_audio_input 真值。批号、阶段、签发随机数、输入行区间 [start,end)、请求字节数与原始散列随 binding 锁定。原始返回字符串与批收据在 .batches 内，阶段签名同时绑定其摘要、合并答案、声明和对端前序。收集时按保管端预先登记的批次复算，重复 call_id、跨阶段换批、错模型、缺行或回改拒收。收据可以检验一致性，不能独立证明调用侧未私带上下文。平台原始请求日志和隔离仍由协调员负责。两路同底层模型可能有共同偏差。
 
-客户端先排他创建 work，再创建 .started。对端签名时间必须严格晚于前一阶段两路 UTC 的较大值。协调端用独立服务管理器运行监督器，监督器不从听判会话派生，客户端另起进程会话。监督器写入 PID、健康日志和退出码，不自动重启。应用层原子提交依赖共享目录支持硬链接。两端同步仅限最终非隐藏 .seal。出现错误只读封存。不得以压缩会话作为恢复策略。
+客户端先排他创建 work，再创建 .started。对端签名时间必须严格晚于前一阶段两路 UTC 的较大值。协调端用独立服务管理器运行监督器，监督器不从听判会话派生，客户端另起进程会话。监督器写入 PID、健康日志和退出码，不自动重启。应用层原子提交依赖共享目录支持硬链接。两端同步仅限最终非隐藏 .seal。不合格的未锁提交移入只读 rejected 记录，原死线内可纠正该批。超时或 SIGTERM 保留现场和退出收据，禁止自动重启或重签。
 
 ### 字节计量
 
 - 每个请求只有一条 user 消息。把当前任务与对应 WAV 一起编码为 UTF-8 JSON，包含完整 Base64 和文件标识，逐行尝试装入，达到 8 MiB 上限即另起一批。一题的两段音频绝不拆分，单题超限直接拒绝。单批边界由实际序列化大小决定。
-- 协调端必须在实际发送前从平台适配器核对最终序列化请求，含附加消息及包装，超过 20 MiB 不发。回传的 transport_bytes 必须为整数，介于原载荷字节数与 20 MiB 之间。平台硬上限为 24 MiB。本地客户端不能观测专有平台的内部再编码，也未接入 Antigravity。无法核实则暂停。真实平台 29 阶段全程演练是待办。
-- 仅在合成演练时可用模拟器替代听判。各批的固定字段及提交格式见 stage01.native_batches 与 stage01.native_drill.mock。平台演练必须真实传音，不可用模拟器填答。合成题只测传输，不测语言能力。旧的 30 题或本次已锁结果均不用于演练。
+- 所有者批准路径 B。transport_bytes 专指客户端向本机 agy acp --stdio 实际写入的 session/prompt JSON-RPC 完整 UTF-8 帧字节数，包括末尾换行，发送前计量并校验 request_bytes ≤ transport_bytes ≤ 20 MiB。不再要求观测后端 HTTP。此数不能证明服务端实际媒体大小。每批全新空 cwd、空 --gemini-dir、--include-default-customizations=false，不配置直连 API Key，不启用工具或 MCP。
+- 每批读取专用 agy --log-file。发现 mediaresolve 或 errorreport.go 即拒绝。要求 Trace 和 ResponseID，ACP 结果为 end_turn 且 usage 中 inputTokens 与 outputTokens 均为正整数。空 end_turn 不视作成功。原始日志保留在受控协调端，回传保存原日志摘要、错误检查结果、标识摘要及提取的日志字段。收集端复核签名绑定的字段、正计数、帧长度、响应 ID 不重复和批内行范围。它无法仅凭摘要证明原日志内容，原件由协调端留存核查。
+- 每批先验证 [start,end) 的原始答案，再合并验证整阶段。缺行、重复、移行、空批、答案类型错误及预设模拟模型拒收。主进程监听文件，桥接独立运行。默认死线为单批 900 秒、阶段 3,600 秒、全程 28,800 秒，对端最大时钟超前 60 秒。以 NATIVE_BATCH_SECONDS、NATIVE_STAGE_SECONDS、NATIVE_TOTAL_SECONDS、NATIVE_CLOCK_SKEW 配置正整数。多次提交不重置计时。
+- 历史本地模拟结果仍保留在 RECOVERY_RECEIPTS.json。新合成包必须在双方各自已安装的 agy 上运行，不以 mock 作答代替。不可继续使用旧包。见 [PATH_B.md](PATH_B.md)。
 
-### 可重复的本地合成检查
+## 运行保护
 
-在空目录上用 Python 3.10+ 和 cryptography 执行。模拟器的 21 条时长按既有工程记录重建，不读取源录音。邻窗每题在两侧各加两秒，所有播放段尾补 480 ms。第 28 阶段有 21 对 WAV。局部重放用新目录，不得复用旧运行现场。真实平台使用另行提供的纯合成包，不能把 mock 声明当作平台回传。
-
-```bash
-set -euo pipefail
-python3 -B -m stage01.native_drill prepare "$D"
-jobs=()
-for i in 0 1; do
-    python3 -B -m stage01.native_drill supervise "$D/package$i" "$D/work$i" "$D/relay" "$D/sim$i.json" "$D/log$i" &
-    jobs+=("$!")
-    python3 -B -m stage01.native_drill mock "$D" "$i" &
-    jobs+=("$!")
-done
-for job in "${jobs[@]}"; do wait "$job"; done
-python3 -B -m stage01.native_intake collect "$D/simulated" "$D/work0/return.zip" "$D/work1/return.zip" "$D/output" --pin "$(cat "$D/DRILL_ONLY")"
-```
-
-两路均完成 29 阶段、31 次全新本地请求进程、414 个 WAV。第 28 阶段各三批，最大请求 7,956,226 字节。drill 标记强制输出 drill_only.json，禁止生成正式批准文件。另用独立单测覆盖早轮 unknown 与双 no 的 17/18 边界。辅助栏变化及锚点后变化不作单独否决。
-
-## 双臂运行与验证
-
-详见 [双臂启动与实测清单](PAIRED_LAUNCH.md)。本地测试使用隔离 CPU 环境，未在 macOS 或双节点复测。控制流模拟只证明注入情形下的行为。运行费用、真实 42 条推理、打包和外部判断延迟仍未知。
+[双臂启动与实测清单](PAIRED_LAUNCH.md) 说明硬件、场景和审批边界。CPU 模拟不验证目标设备表现。

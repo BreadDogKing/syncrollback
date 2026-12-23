@@ -36,7 +36,7 @@ def unpack_lane(folder, lane):
     with pytest.raises(InvalidToken):
         Fernet(meta["first_key"].encode()).decrypt((package/"01.bin").read_bytes())
     d = ns.decode((package/"declaration.template.json").read_bytes())
-    d.update(listener=f"route-{lane}", model="simulator", model_version="test1", process_id=f"run-{lane}",
+    d.update(listener=f"route-{lane}", model="fixture-engine", model_version="v2", process_id=f"run-{lane}",
              unseen_full_text=True, unseen_outputs=True, independent=True, direct_audio_input=True)
     declaration = folder/f"test{lane}.json"
     declaration.write_bytes(ns.encode(d))
@@ -76,13 +76,20 @@ def answer(folder, unknown, mapping):
     receipt = dict(call_id=uuid.uuid4().hex, mode=ns.MODE, fresh_process=True, direct_audio_input=True,
                    history_count=0, actual_model=binding["model"], actual_version=binding["model_version"],
                    answer_sha256=ns.digest(result), binding=binding, transport_bytes=len(raw))
+    from stage01.native_batches import acp_frame, log_evidence
+    frame = acp_frame(raw, "sid")
+    log = "Trace: example-trace ResponseID: "+receipt["call_id"]
+    receipt.update(transport_bytes=len(frame), acp=dict(transport="agy-acp-stdio-v1", runtime_model=binding["model"],
+                   session="sid", tools=0, stopReason="end_turn", errors=[], scanned=True, ids=log_evidence(log),
+                   log=log, log_sha256=ns.digest(log.encode()), raw_log_sha256=ns.digest(log.encode()),
+                   frame_sha256=ns.digest(frame), usage=dict(inputTokens=1, outputTokens=1)))
     ns.send(folder, "submit.json", ns.encode(dict(answer=result.decode(), receipt=receipt)))
     return binding["end"], len(task["rows"]), len(raw), sum(map(len, media))
 
 
 def exercise(root, unknown):
     folder = root/"custodian"
-    pin = ni.issue(synthetic(), folder)
+    pin = ni._issue(synthetic(), folder, drill=False)
     # Test harness only. Ground truth comes from a freshly generated synthetic panel.
     key = (folder/"custodian.key").read_bytes()
     oracle = ns.decode(Fernet(key).decrypt((folder/"private.bin").read_bytes()))["lanes"]
@@ -155,7 +162,7 @@ def test_interlock_eligibility_and_no_replay(tmp_path, unknown):
                                        ("direct_audio_input", 1), ("independent", False),
                                        ("unseen_full_text", "true"), ("unseen_outputs", None)])
 def test_honest_declaration(field, bad):
-    d = dict(listener="L", model="simulator", model_version="test1", process_id="sim", issue_nonce="1"*64,
+    d = dict(listener="L", model="fixture-engine", model_version="v2", process_id="sim", issue_nonce="1"*64,
              kind=ni.KIND, unseen_full_text=True, unseen_outputs=True, independent=True, direct_audio_input=True)
     d[field] = bad
     with pytest.raises(ValueError):
@@ -191,18 +198,22 @@ def test_legacy_readonly_prefix(tmp_path):
     secrets = [ns.Ed25519PrivateKey.generate() for _ in range(2)]
     public = [k.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw).hex()
               for k in secrets]
-    prev = ["0"*64, "1"*64]
-    roster = dict(issued=ns.instant(), lanes=[dict(start=prev[i], nonce=str(i), public=public[i],
-                  stages=list(range(9))) for i in range(2)])
+    now = ns.instant()
+    nonce = [str(i)*64 for i in range(2)]
+    prev = [ns.digest(ns.encode([ni.SOURCE, nonce[i], now, public[i]])) for i in range(2)]
+    roster = dict(issued=now, lanes=[dict(start=prev[i], nonce=nonce[i], public=public[i],
+                  stages=[str(j)*64 for j in range(9)], boxes=[ns.digest(str(j).encode()) for j in range(9)])
+                  for i in range(2)])
     for j in range(9):
         heads = []
         for i in range(2):
             time.sleep(.001)
-            event = dict(utc=ns.instant(), issue_nonce=str(i), index=j, stage_sha=j,
+            event = dict(utc=ns.instant(), issue_nonce=nonce[i], index=j, stage_sha=str(j)*64,
+                         box=str(j), answer_sha="c"*64, declaration_sha="d"*64,
                          prev_sha256=prev[i], peer_prev=prev[1-i])
             signed = ns.encode(dict(value=event, signature=secrets[i].sign(ns.encode(event)).hex()))
-            heads.append(ns.seal(tmp_path/f"{i}-{j:02}.seal", signed))
+            heads.append(ns.seal(tmp_path/f"{nonce[i]}-{j:02}.seal", signed))
         prev = heads
-    assert verify_prefix(tmp_path, roster, heads) == heads
+    assert verify_prefix(tmp_path, roster, heads)["heads"] == heads
     with pytest.raises(ValueError):
         verify_prefix(tmp_path, roster, heads[::-1])

@@ -51,7 +51,7 @@ def launch(root, monkeypatch):
     monkeypatch.setattr(ps, "audit", lambda *_: None)
     approval = panel(root, monkeypatch)
     baseline = reports(root, approval, "base", 0, ps.STEP0)
-    return ps.publish(root/"launch.json", dict(run_id=PIN, approval=approval, baseline=baseline,
+    return ps.publish(root/"launch.json", dict(run_id=PIN, CATCHUP_SECONDS=7200, REVIEW_SECONDS=7200, approval=approval, baseline=baseline,
                       decision="ALLOW_G2_A", reviewer="synthetic"))
 
 

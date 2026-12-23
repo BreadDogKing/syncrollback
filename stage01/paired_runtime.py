@@ -11,7 +11,7 @@ from itertools import islice
 
 import torch
 
-from stage01.paired_safety import ARMS, publish, read, require, pin
+from stage01.paired_common import ARMS, publish, read, require, pin
 
 CATCHUP_SECONDS = 7200
 REVIEW_SECONDS = 7200
@@ -28,6 +28,7 @@ class Residency:
     def __init__(self, gate, store, device):
         self.root, self.arm, self.rank = gate.root, gate.arm, gate.rank
         self.launch = gate.launch
+        self.catchup = getattr(gate, "catchup", CATCHUP_SECONDS)
         self.store, self.device = store, device
         self.key = f"{self.arm}.{self.rank}"
         self.keys = [f"{a}.{r}" for a in ARMS for r in range(8)]
@@ -37,8 +38,8 @@ class Residency:
         self.last_tick = self.limit = self.fault = None
         self.starting = True
 
-    def begin_wait(self, seconds=CATCHUP_SECONDS):
-        self.limit = time.monotonic()+seconds
+    def begin_wait(self, seconds=None):
+        self.limit = time.monotonic()+(self.catchup if seconds is None else seconds)
 
     def guard(self):
         require(self.limit is None or time.monotonic() < self.limit, "Paired wall-clock limit")

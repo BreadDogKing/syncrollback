@@ -4,11 +4,17 @@
 
 ## 启动与审批边界
 
-scripts/submit_paired.sh 采用一个双任务资源组，要求两任务同时分配。每任务 8 NPU、160 CPU、960 GB，合计 16 NPU、320 CPU、1,920 GB。每个节点独立执行一个本地 torchrun，8 个本地进程与一个独立 TCPStore。调度器的任务 RANK 应分别为 0、1，将映射到 fixed0、fixed18。脚本清除外层进程组变量，防止合并成一个 16-rank 训练组。也可在已分配的两台不同节点上分别调用 scripts/run_paired_node.sh，第四参数为相同的 launch 摘要或探针 ID。调度端须禁止自动重试并监管整个资源组。脚本不自动终止其他现有作业。
+scripts/submit_paired.sh 采用一个双任务资源组，要求两任务同时分配。每任务 8 NPU、160 CPU、960 GB，合计 16 NPU、320 CPU、1,920 GB。每个节点独立执行一个本地 torchrun，8 个本地进程与一个独立 TCPStore。Volcano env 插件提供的 VC_TASK_INDEX 应分别为 0、1，将映射到 fixed0、fixed18。脚本清除外层进程组变量，防止合并成一个 16-rank 训练组。也可在已分配的两台不同节点上分别调用 scripts/run_paired_node.sh，第四参数为相同的 launch 摘要或探针 ID。调度端须禁止自动重试并监管整个资源组。脚本不自动终止其他现有作业。
 
-- 调度主机预设 PARTITION、IMAGE。单独提供只含已核准路径及参数的环境脚本，禁止放入凭据。作业开始时读取该脚本，校验启动脚本散列。环境脚本需设置 JOB_WALL_SECONDS、镜像所需 PYTHONPATH，必要时指定 ASCEND_SETUP。作业总时限尚未确定。脚本依赖 Linux、共享盘、torchrun 及 Ascend 环境，工作节点需能读取同一份锁定代码和配置。
-- 只有另获授权时才可以纯通信模式运行。用全新 ID 与新根目录，外层 AUTHORIZED_PROBE_ID 必须与 ID 相同。入口为 `bash scripts/submit_paired.sh probe ROOT ID ENV_FILE`。仅申请探针，不传清单或模型权重，不调用优化器。用 INJECT=none、SECONDS_TO_TEST=6900 测长时等待与恢复，故障场景另用新命名空间和 INJECT=rank 或 abort。大于 600 秒与近目标时长由长时场景覆盖，故障场景按所需注入时间执行。可在一次明确范围和预算的授权中覆盖这些场景，无需逐场重复授权。未执行这些命令。
+- 调度主机预设 PARTITION、IMAGE、NPU_RESOURCE 以及平台批准的单容器共享盘 PodSpec 文件 POD_SPEC_JSON。单独提供只含已核准路径及参数的环境脚本，禁止放入凭据。作业开始时读取该脚本，校验启动脚本散列。环境脚本需设置 JOB_WALL_SECONDS、镜像所需 PYTHONPATH，必要时指定 ASCEND_SETUP。作业总时限尚未确定。脚本依赖 Linux、共享盘、torchrun 及 Ascend 环境，工作节点需能读取同一份锁定代码和配置。
+- 只有另获授权时才可以纯通信模式运行。用全新 ID 与新根目录，外层 AUTHORIZED_PROBE_ID 必须与 ID 相同。入口为 `bash scripts/submit_paired.sh probe ROOT ID ENV_FILE`。仅申请探针，不传清单或模型权重，不调用优化器。用 INJECT=none、SECONDS_TO_TEST=6900 测长时等待与恢复，故障场景分别指定 rank、abort、slow、hard_exit。秒数不得省略或继承长测默认值。大于 600 秒与近目标时长由长时场景覆盖，故障场景按所需注入时间执行。可在一次明确范围和预算的授权中覆盖这些场景，无需逐场重复授权。未执行这些命令。
 - 正式模式另需环境变量 CONTROL、PLAN_DIR、STEP_ZERO、WHISPER、QWEN、SIMULSENSE。入口为 `bash scripts/submit_paired.sh train ROOT LAUNCH_SHA ENV_FILE`。此时 ROOT 必须对应获书面许可的全新运行，launch.json 绑定 approval 和冻结零步盲评。审批与基线缺失、散列不符、旧协议或探针目录均不能开训。仅权重检查点仍不支持续跑。
+
+## 路径 B 增量与白名单
+
+见 [PATH_B.md](PATH_B.md) 和 scripts/probe_ids.json。每场景从新目录执行，双方复核通过且取得该批调度授权后才可提交。原 vc submit 命令不暴露所有生命周期参数，改用 Volcano Job。使用双副本反亲和、任务和作业 maxRetry=0、restartPolicy=Never、activeDeadlineSeconds、PodFailed/PodEvicted/TaskFailed 触发 TerminateJob。提交前做服务端 dry-run，策略漂移即停止。仅核对过 API 字段和离线渲染；未验证目标集群的准入变更、资源键、站点挂载和实际清退。禁用多节点重试，禁止把清退当作自动补交许可。
+
+两种节点入口均核验 inputs.sha256、HEAD、清理外层 rank/master 并在 set_env.sh 后留存 HCCL 和 ASCEND 生效配置，敏感字段排除。必须使用含 Git 元数据的已核准检出。每次同步 backward 前先单独健康共识，再直接进入 DDP，禁止局部跳过。第 2、64、128、250、500 步的更新行写完后 flush 和 fsync，之后才可发布到达信息。summary 写入纳入臂内共识并前移至 finish 之前，移除 paired 终尾裸 barrier。故障收据区分每 rank 的观测与全作业注入时刻。SIGTERM 尽力留存 ABORT 和退出记录；SIGKILL、硬退出或阻塞内核不能保证处理器执行，必须结合外部监管。hard_exit 故意不由受害 rank 写 ABORT。
 
 ## 一致性和故障
 

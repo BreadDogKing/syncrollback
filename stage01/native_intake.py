@@ -12,7 +12,7 @@ from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from stage01.native_batches import MODE, RULE, binding, split, validate_batch
+from stage01.native_batches import MODE, RULE, binding, split, validate_batch, reserved
 from stage01.check_safety_source import SOURCE, audit
 from stage01.native_session import (archive, check, decode, encode, instant, seal, timestamp, unpack,
                                     validate_answer, verify)
@@ -92,7 +92,12 @@ def material(kind, t, ordered):
     return files, dict(task=task, mapping=mapping)
 
 
-def issue(items, folder, *, drill=False):
+def issue_drill(folder):
+    from stage01.native_drill import fixtures
+    return _issue(fixtures(), folder, drill=True)
+
+
+def _issue(items, folder, *, drill):
     folder.mkdir(mode=0o700)
     phases = list(make_stages(items))
     nonces = [secrets.token_hex(32) for _ in range(2)]
@@ -135,7 +140,30 @@ def issue(items, folder, *, drill=False):
         lanes[i]["packet"] = seal(folder/f"lane_{i}.zip", archive(batch))
     key = Fernet.generate_key()
     seal(folder/"custodian.key", key)
-    return seal(folder/"private.bin", Fernet(key).encrypt(encode(dict(drill=drill, mode=MODE, rule=RULE, issued=issued, source=SOURCE, lanes=lanes))))
+    return seal(folder/"private.bin", Fernet(key).encrypt(encode(dict(drill=drill, path_b=True, mode=MODE, rule=RULE, issued=issued, source=SOURCE, lanes=lanes))))
+
+
+def merge_batches(stage, records, declaration, index, used):
+    specs = stage["batches"]
+    task = stage["task"]
+    check(isinstance(specs, list) and isinstance(records, list) and len(records) == len(specs) > 0,
+          "Batch count drift")
+    merged = []
+    for b, (spec, record) in enumerate(zip(specs, records, strict=True)):
+        check(isinstance(spec, dict) and set(spec) == {"start", "end", "request_sha256", "request_bytes", "empty_session_bytes"},
+              "Malformed expected batch")
+        start, end = spec["start"], spec["end"]
+        check(type(start) is int and type(end) is int and start == len(merged)
+              and start < end <= len(task["rows"]), "Invalid batch range")
+        check(isinstance(record, dict) and set(record) == {"answer", "receipt"}
+              and isinstance(record.get("answer"), str), "Invalid batch object")
+        original = record["answer"].encode()
+        subset = dict(task, rows=task["rows"][start:end])
+        rows = validate_answer(subset, original)
+        validate_batch(declaration, binding(declaration, index, spec, b), record.get("receipt"), original, used)
+        merged.extend(rows)
+    check(len(merged) == len(task["rows"]), "Missing batch suffix")
+    return merged
 
 
 def reconcile(folder, pin, returns, out):
@@ -149,9 +177,12 @@ def reconcile(folder, pin, returns, out):
     bundles = [unpack(blob) for blob in originals]
     declarations = [decode(b["declaration.json"]) for b in bundles]
     count = len(lanes[0]["stages"])
+    check(all(len(x["stages"]) == count == 29 for x in lanes), "Wrong stage count")
     names = {"declaration.json"} | {f"{j:02}.{ext}" for j in range(count) for ext in ("json", "seal", "batches")}
     for d, lane, bundle in zip(declarations, lanes, bundles, strict=True):
         validate_declaration(d)
+        check(vault.get("path_b") is True, "Obsolete or non-ACP return")
+        check(not reserved(d["model"]) and not reserved(d["model_version"]), "Reserved model")
         check(d.get("mode") == MODE and set(d) == {"mode", "listener", "process_id", "model", "model_version", "kind", "issue_nonce", *CLAIMS}
               and d["issue_nonce"] == lane["nonce"] and set(bundle) == names, "Wrong return")
     distinct(declarations)
@@ -173,12 +204,7 @@ def reconcile(folder, pin, returns, out):
                   peer_prev=previous[1-i], stage_sha=stage["stage_sha"], utc=entry["utc"],
                   declaration_sha=digest(bundle["declaration.json"]), answer_sha=digest(raw), batches_sha=digest(batches), box=stage["box"]),
                   "Broken cross-link, snapshot, identity or time")
-            merged = []
-            for b, (spec, receipt) in enumerate(zip(stage["batches"], decode(batches), strict=True)):
-                original = receipt["answer"].encode()
-                validate_batch(declarations[i], binding(declarations[i], j, spec, b),
-                               receipt["receipt"], original, used)
-                merged.extend(decode(original))
+            merged = merge_batches(stage, decode(batches), declarations[i], j, used)
             check(encode(merged) == raw, "Batch merge mismatch")
             times.append(t)
             heads.append(digest(signed))
@@ -201,8 +227,29 @@ def reconcile(folder, pin, returns, out):
     name = "approval.json" if valid >= 18 else "hold.json"
     if vault["drill"]:
         name = "drill_only.json"
-        result.update(blind=False, simulated=True)
+        result.update(blind=False, simulated=True, platform_path_b=True,
+                      stages=count, complete_lanes=len(lanes), rule=RULE)
     return name, valid, seal(out/name, encode(result))
+
+
+def controlled_issue(manifest, source, folder, authorization, auth_sha, audit_file, drill_file):
+    from stage01.native_audit import HEADS, CUSTODY
+    auth_bytes = authorization.read_bytes()
+    check(digest(auth_bytes) == auth_sha, "Unpinned reissue authorization")
+    auth = decode(auth_bytes)
+    check(auth["action"] == "REISSUE_STATELESS_NATIVE_V2" and auth["reviewed"] is True
+          and auth["custodian"].strip() and auth["source"] == SOURCE and auth["rule"] == RULE,
+          "Missing reviewed authorization")
+    audit_bytes, drill_bytes = audit_file.read_bytes(), drill_file.read_bytes()
+    check(digest(audit_bytes) == auth["archive_sha256"] and digest(drill_bytes) == auth["drill_sha256"],
+          "Evidence changed")
+    old, rehearsal = decode(audit_bytes), decode(drill_bytes)
+    check(old["status"] == "VERIFIED_REVOKED" and tuple(old["heads"]) == HEADS
+          and old["count"] == 18 and old["custody"] == CUSTODY, "Missing archived PR14 verification")
+    check(rehearsal["simulated"] is True and rehearsal["platform_path_b"] is True
+          and rehearsal["complete_lanes"] == 2 and rehearsal["stages"] == 29
+          and rehearsal["rule"] == RULE and auth["platform_pass"] is True, "Missing joint Path B rehearsal")
+    return _issue(load_panel(manifest, source), folder, drill=False)
 
 
 def adjudicate(votes):
@@ -228,15 +275,15 @@ def adjudicate(votes):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
-    for action, paths in (("issue", ("manifest", "source", "folder")),
+    for action, paths in (("issue", ("manifest", "source", "folder", "authorization", "audit_file", "drill_file")),
                           ("collect", ("folder", "left", "right", "out"))):
         p = sub.add_parser(action)
         for arg in paths:
             p.add_argument(arg, type=Path)
-        if action == "collect":
-            p.add_argument("--pin", required=True)
+        p.add_argument("--pin", required=True)
     args = parser.parse_args()
     if args.action == "issue":
-        parser.error("Production reissue suspended pending custodian decision and platform drill")
+        print(controlled_issue(args.manifest, args.source, args.folder, args.authorization, args.pin,
+                               args.audit_file, args.drill_file))
     else:
         print(reconcile(args.folder, args.pin, [args.left, args.right], args.out))

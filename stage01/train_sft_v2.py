@@ -187,7 +187,7 @@ def _write_entry(ledger, entry, paired, device, runtime=None):
         entry["halt"] = "GRADIENT_GROUP_REVIEW"
     def persist():
         ledger.write(json.dumps(entry, allow_nan=False) + "\n")
-        if paired and entry["step"] == 2 and groups:
+        if paired and entry["step"] in (2, 64, 128, 250, 500) and (groups or "learning_rate" in entry):
             ledger.flush()
             os.fsync(ledger.fileno())
 
@@ -201,6 +201,16 @@ def _write_entry(ledger, entry, paired, device, runtime=None):
         torch.distributed.all_reduce(flag, op=torch.distributed.ReduceOp.MAX)
         if flag.item():
             raise RuntimeError("GRADIENT_GROUP_REVIEW: step 2 recorded, stopping before step 3")
+
+
+def _backward(loss, runtime, update):
+    if runtime is not None and update:
+        # All ranks vote before entering DDP. No conditional guards inside its reduction.
+        runtime.phase(lambda: None)
+    if runtime is not None and not update:
+        runtime.phase(lambda: (loss / ACCUM).backward())
+    else:
+        (loss / ACCUM).backward()
 
 
 def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int) -> None:
@@ -289,10 +299,7 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
                     return loss, value
 
                 loss, value = gate.runtime.phase(forward) if gate else forward()
-                if gate:
-                    gate.runtime.phase(lambda: (loss / ACCUM).backward())
-                else:
-                    (loss / ACCUM).backward()
+                _backward(loss, gate.runtime if gate else None, update)
             def prepare_update():
                 entry = {"id": row["id"], "step": step, "epoch": epoch, "loss": value, "microbatch": index, **visit}
                 if ddp_check:
@@ -367,10 +374,9 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
                     digest = gate.wait(step)
                     torch.distributed.barrier()
                     print(f"PAIRED_PASS rank={rank} step={step} sha={digest}", flush=True)
-    torch.distributed.barrier()
-    if gate is not None:
-        gate.runtime.finish(lambda: reconcile_order(gate.root, rows, plans, _order, _lr))
-    if rank == 0:
+    def write_summary():
+        if rank != 0:
+            return
         _write_json(args.output_dir / "training_summary.json", {
             "mode": args.mode, "hostname": socket.gethostname(), "optimizer_steps": max_steps,
             "rows": len(rows), "world_size": WORLD, "global_batch": WORLD * ACCUM,
@@ -385,7 +391,13 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
             "peak_learning_rate": LR, "warmup_steps": None if args.mode == "smoke" else WARMUP,
             "schedule": "constant_smoke" if args.mode == "smoke" else "linear_warmup_cosine",
         })
-    torch.distributed.barrier()
+    if gate is not None:
+        gate.runtime.phase(write_summary)
+        gate.runtime.finish(lambda: reconcile_order(gate.root, rows, plans, _order, _lr))
+    else:
+        torch.distributed.barrier()
+        write_summary()
+        torch.distributed.barrier()
 
 
 def main() -> None:
@@ -454,11 +466,18 @@ def main() -> None:
     rank = int(os.environ.get("RANK", "-1"))
     if int(os.environ.get("WORLD_SIZE", "0")) != WORLD or rank != int(os.environ.get("LOCAL_RANK", "-1")) or not 0 <= rank < WORLD:
         raise RuntimeError("Expected one torchrun node with eight ranks")
+    paired = args.mode == "train" and args.retain_plan_mode in ("fixed0", "fixed18")
+    from stage01.paired_common import supervised
+    guard = supervised(args.paired_dir, f"{args.retain_plan_mode}.{rank}", lambda: dict(mode="train")) if paired else nullcontext()
+    with guard:
+        _distributed_train(args, model_args, rows, dataset_sha, rank, paired)
+
+
+def _distributed_train(args, model_args, rows, dataset_sha, rank, paired):
     device = set_local_device(rank)
     if device.type != "npu":
         raise RuntimeError("NPU is required; CPU fallback forbidden")
     torch.manual_seed(SEED)
-    paired = args.mode == "train" and args.retain_plan_mode in ("fixed0", "fixed18")
     try:
         if paired:
             from datetime import timedelta

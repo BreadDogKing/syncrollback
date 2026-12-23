@@ -1,65 +1,21 @@
 """Filesystem rendezvous for two live DDP jobs. No process restart or implicit PASS."""
 from __future__ import annotations
 
-import hashlib
 import json
-import os
 from pathlib import Path
-import re
 import secrets
 import time
 
 from proposed_modules.joint_sft_checkpoint import FILES, sha256
 from stage01.paired_preflight import CONTROL, STEP0
+from stage01.paired_common import ARMS, require, unique, pin, read, publish, wait_limits
 from stage01.prefix_intake import distinct, validate_declaration
 from stage01.native_batches import MODE, RULE
 from stage01.check_safety_source import MANIFEST, SOURCE, audit
 
 MILESTONES = (64, 128, 250)
-ARMS = ("fixed0", "fixed18")
 METRICS = ("early", "wrong", "final_only", "stall", "empty")
 POLICY = dict(retain=18, chunk_ms=960, max_new_tokens=48, greedy=True, external_truncation=False)
-
-
-def require(ok, message):
-    if not ok:
-        raise ValueError(message)
-
-
-def unique(pairs):
-    values = dict(pairs)
-    require(len(values) == len(pairs), "Duplicate key")
-    return values
-
-
-def pin(value):
-    require(isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value), "Expected SHA-256")
-    return value
-
-
-_UNPINNED = object()
-
-
-def read(path, expected=_UNPINNED):
-    raw = path.read_bytes()
-    actual = hashlib.sha256(raw).hexdigest()
-    if expected is not _UNPINNED:
-        require(actual == pin(expected), f"Digest mismatch: {path.name}")
-    return json.loads(raw, object_pairs_hook=unique), actual
-
-
-def publish(path, value):
-    """Atomic no-clobber publication on one shared filesystem."""
-    temp = path.with_name("." + path.name + "." + secrets.token_hex(16))
-    with temp.open("x", encoding="utf-8") as out:
-        try:
-            json.dump(value, out, sort_keys=True, ensure_ascii=False, allow_nan=False)
-            out.flush()
-            os.fsync(out.fileno())
-            os.link(temp, path)
-        finally:
-            temp.unlink()
-    return sha256(path)
 
 
 def source_cases(folder, approval_sha):
@@ -207,6 +163,7 @@ class PairedGate:
         config, _ = read(root/"launch.json", self.launch)
         require(config["decision"] == "ALLOW_G2_A" and config["reviewer"].strip(), "No written authorization")
         pin(config["run_id"])
+        self.catchup, self.review = wait_limits(config)
         self.approval = pin(config["approval"])
         self.cases = source_cases(root, self.approval)
         if rank == 0:
@@ -257,7 +214,6 @@ class PairedGate:
 
     def wait(self, step, pause=time.sleep):
         """Short synchronized MIN polls during catch-up and external review."""
-        from stage01.paired_runtime import REVIEW_SECONDS
 
         rt = self.runtime
         phase = rt.phase if rt else lambda fn: fn()
@@ -284,7 +240,7 @@ class PairedGate:
         until(lambda: all((folder/(a+".ready")).is_file() for a in ARMS))
         phase(lambda: self._arrivals(step, folder))
         if rt:
-            rt.begin_wait(REVIEW_SECONDS)
+            rt.begin_wait(self.review)
             phase(lambda: self.verify_prefix(step) if self.rank == 0 else None)
         until(lambda: (folder/"decision.json").is_file())
         digest = phase(lambda: self.verify(step))

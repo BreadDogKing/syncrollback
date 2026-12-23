@@ -30,7 +30,24 @@ PY
 fi
 mkdir "$root/submission"
 cp "$config" "$root/submission/env.sh"
-sha256sum "$root/submission/env.sh" "$repo/scripts/"{submit_paired,run_paired_node}.sh > "$root/submission/inputs.sha256"
-printf -v cmd 'exec bash %q %q %q auto %q' "$repo/scripts/run_paired_node.sh" "$mode" "$root" "$sha"
-vc submit --type pytorch -p "${PARTITION:?}" -i "${IMAGE:?}" -j "r18-$mode-${sha:0:10}" \
-    -n 2 -mt 2 -g 8 -c 160 -m 960g --nopassenv --cmd "$cmd" 2>&1 | tee "$root/submission/submit.log"
+set -a
+source "$root/submission/env.sh"
+set +a
+git -C "$repo" rev-parse HEAD > "$root/submission/HEAD"
+sha256sum "$root/submission/"{env.sh,HEAD} "$repo/scripts/"{submit_paired.sh,run_paired_node.sh,paired_job.py,probe_ids.json} \
+    "$repo/stage01/"{paired_runtime,paired_common,paired_probe,paired_safety,train_sft_v2}.py > "$root/submission/inputs.sha256"
+python3 -B "$repo/scripts/paired_job.py" "$mode" "$root" "$sha" > "$root/submission/job.json"
+kubectl create --dry-run=server -f "$root/submission/job.json" -o json > "$root/submission/admission.json"
+python3 -B - "$root/submission" <<'PYTHON'
+import json,sys
+from pathlib import Path
+root = Path(sys.argv[1])
+a,b = [json.loads((root/(name+".json")).read_bytes())["spec"] for name in ("job","admission")]
+for key in ("maxRetry","minAvailable","minSuccess","policies"):
+    if a[key]!=b.get(key): raise ValueError(f"Scheduler changed {key}")
+x,y = a["tasks"][0],b["tasks"][0]
+if len(b["tasks"])!=1 or y.get("maxRetry")!=0 or y.get("replicas")!=2: raise ValueError("Task policy drift")
+for k in ("activeDeadlineSeconds","restartPolicy"):
+    if x["template"]["spec"][k]!=y["template"]["spec"].get(k): raise ValueError("Pod policy drift")
+PYTHON
+kubectl create -f "$root/submission/job.json" -o name | tee "$root/submission/submit.log"
