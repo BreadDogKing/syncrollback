@@ -9,7 +9,14 @@ sha="${4:?launch SHA or unique probe ID}"
 [[ "$root" = /* && -d "$root" && "$sha" =~ ^[0-9a-f]{64}$ ]]
 sha256sum --strict --check "$root/submission/inputs.sha256"
 if [[ "$arm" == auto ]]; then
-    case "${VC_TASK_INDEX:?Volcano env plugin required}" in
+    task_index="${VC_TASK_INDEX:-${VOLCANO_TASK_INDEX:-${RANK:-}}}"
+    if [[ -z "$task_index" ]]; then
+        case "${VC_TASK_NAME:-${TASK_NAME:-}}" in
+            master|master-*) task_index=0 ;;
+            worker|worker-*) task_index=1 ;;
+        esac
+    fi
+    case "${task_index:?Volcano task index/name environment required}" in
         0) arm=fixed0 ;;
         1) arm=fixed18 ;;
         *) exit 2 ;;
