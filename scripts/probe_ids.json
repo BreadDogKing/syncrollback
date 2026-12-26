@@ -1,0 +1,32 @@
+[
+  {
+    "PROBE_ID": "fc03658b34d63f9344816e70a7c5ac50b2a10c32f45953d435268c60767c7cf2",
+    "INJECT": "none",
+    "SECONDS_TO_TEST": 6900,
+    "JOB_WALL_SECONDS": 9000
+  },
+  {
+    "PROBE_ID": "4b0feebfc441ef6ffe0581851310807991dd4db54b9416c89555b870bfd4563a",
+    "INJECT": "rank",
+    "SECONDS_TO_TEST": 30,
+    "JOB_WALL_SECONDS": 1500
+  },
+  {
+    "PROBE_ID": "3e00bf1fae09d630f4b88436a2780dec947547fd90363bef7b59b5f270ca0bbc",
+    "INJECT": "abort",
+    "SECONDS_TO_TEST": 30,
+    "JOB_WALL_SECONDS": 1500
+  },
+  {
+    "PROBE_ID": "e877da36769d0b2aae8fd14d205f1cdfea696a490cd5739a3990b08ab98eef37",
+    "INJECT": "slow",
+    "SECONDS_TO_TEST": 30,
+    "JOB_WALL_SECONDS": 1800
+  },
+  {
+    "PROBE_ID": "4d0181f14b9e0d16393dd698d980ffd4bbf1b4ebe1cf127bef57230cf63e7a5f",
+    "INJECT": "hard_exit",
+    "SECONDS_TO_TEST": 30,
+    "JOB_WALL_SECONDS": 1800
+  }
+]

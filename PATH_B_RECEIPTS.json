@@ -1,0 +1,50 @@
+{
+  "base": "1a09472b941e479600eb8939fae11a99bcdbe75d",
+  "status": "HOLD",
+  "synthetic": {
+    "custody": "55c633cb80e398153966c711549f4a1e8f18e6e87216e2766233528ccafbc330",
+    "packets": [
+      {
+        "lane": 0,
+        "filename": "path_b_synthetic_0.zip",
+        "bytes": 109633446,
+        "sha256": "77a5a341058d08a4d88537660244b8f0c51b0f4218a9b60655d706c3179caa87"
+      },
+      {
+        "lane": 1,
+        "filename": "path_b_synthetic_1.zip",
+        "bytes": 109633446,
+        "sha256": "b3e924540ef0d450ecda6aa0663961964cc9ee8c71002d13eecf5ecf2f18cff9"
+      }
+    ]
+  },
+  "legacy": {
+    "status": "PENDING_ORIGINAL_SEALS",
+    "reviewer_reported_heads": [
+      "cb68f3353d20e5e53009137c6d9805d2182db75c53ad30715142797a1152762c",
+      "0e5178b1a417e9b13f942d715b6348e05bb1e90fc7ecf6bbcf2732969bc7f54d"
+    ],
+    "source_issuance": "d42ff3b4d80ff6225ecb48e3854f6cf1e64588d12f5b19b30b01a5f367dd0fd8",
+    "starts_recomputed": 2,
+    "expected_boxes": 18,
+    "verified_real_seals": 0,
+    "required": 18,
+    "roster_sha256": "e0ff412167a9496b5e096ee389d01f1e41220c87cf22b09c571f7543cc16fbe7",
+    "verifier_sha256": "555ed75b45378fffda8793d1ca211b97d61519fa31eb33946b1fe992f562ad3b"
+  },
+  "targeted": {
+    "cpu_tests": 44,
+    "log_sha256": "c8566a67c903973519ea99c928ed8e014c2860bf50a51934911ae2738be8c992",
+    "live_acp": false,
+    "simulated_stdio": true
+  },
+  "probes": {
+    "planned": 5,
+    "total_wall_seconds": 15600,
+    "submitted": 0,
+    "hardware_verified": false,
+    "whitelist_sha256": "2b28804b3565366fd5c892d631f352572ebbce679c8b90af4ec7b4645212d9cb"
+  },
+  "baseline": false,
+  "training_updates": 0
+}

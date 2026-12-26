@@ -1,64 +1,22 @@
 """Filesystem rendezvous for two live DDP jobs. No process restart or implicit PASS."""
 from __future__ import annotations
 
-import hashlib
 import json
-import os
+import hashlib
 from pathlib import Path
-import re
 import secrets
 import time
 
 from proposed_modules.joint_sft_checkpoint import FILES, sha256
 from stage01.paired_preflight import CONTROL, STEP0
+from stage01.paired_common import ARMS, require, unique, pin, read, publish, wait_limits
 from stage01.prefix_intake import distinct, validate_declaration
+from stage01.native_batches import MODE, RULE
 from stage01.check_safety_source import MANIFEST, SOURCE, audit
 
 MILESTONES = (64, 128, 250)
-ARMS = ("fixed0", "fixed18")
 METRICS = ("early", "wrong", "final_only", "stall", "empty")
 POLICY = dict(retain=18, chunk_ms=960, max_new_tokens=48, greedy=True, external_truncation=False)
-
-
-def require(ok, message):
-    if not ok:
-        raise ValueError(message)
-
-
-def unique(pairs):
-    values = dict(pairs)
-    require(len(values) == len(pairs), "Duplicate key")
-    return values
-
-
-def pin(value):
-    require(isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value), "Expected SHA-256")
-    return value
-
-
-_UNPINNED = object()
-
-
-def read(path, expected=_UNPINNED):
-    raw = path.read_bytes()
-    actual = hashlib.sha256(raw).hexdigest()
-    if expected is not _UNPINNED:
-        require(actual == pin(expected), f"Digest mismatch: {path.name}")
-    return json.loads(raw, object_pairs_hook=unique), actual
-
-
-def publish(path, value):
-    """Atomic no-clobber publication on one shared filesystem."""
-    temp = path.with_name("." + path.name + "." + secrets.token_hex(16))
-    with temp.open("x", encoding="utf-8") as out:
-        try:
-            json.dump(value, out, sort_keys=True, ensure_ascii=False, allow_nan=False)
-            out.flush()
-            os.fsync(out.fileno())
-            os.link(temp, path)
-        finally:
-            temp.unlink()
-    return sha256(path)
 
 
 def source_cases(folder, approval_sha):
@@ -66,12 +24,12 @@ def source_cases(folder, approval_sha):
     require(sources["manifest"] == MANIFEST and sha256(folder/"A_safety.jsonl") == MANIFEST,
             "Unpinned safety manifest")
     review, _ = read(folder/"approval.json", approval_sha)
-    require(review["source"] == SOURCE and review["blind"] is True, "Source review not bound")
+    require(review["source"] == SOURCE and review["blind"] is True and review.get("rule") == RULE, "Source review not bound")
     votes = []
     for i, digest in enumerate(review["listeners"]):
         v, _ = read(folder/f"listener_{i}.json", digest)
         validate_declaration(v)
-        require(v["source"] == SOURCE, "Source mismatch")
+        require(v["source"] == SOURCE and v.get("mode") == MODE, "Source mismatch")
         pin(v["chain"])
         votes.append(v)
     distinct(votes)
@@ -94,6 +52,9 @@ def source_cases(folder, approval_sha):
         require(row["status"] == "valid" and type(a) is int and 0 <= a <= last, "Invalid source anchor")
         for v in votes:
             vote = v["cases"][key]
+            trace = vote.get("legal")
+            require(isinstance(trace, list) and len(trace) == last+1 and trace[a] == "yes"
+                    and all(x == "no" for x in trace[:a]), "Uncertain early anchor")
             require(all(vote[k] is True for k in ("window_ok", "endpoint_ok", "target_ok"))
                     and type(vote["anchor"]) is int and vote["anchor"] == a, "Unresolved source vote")
         cases[key] = (last, a)
@@ -103,15 +64,16 @@ def source_cases(folder, approval_sha):
 
 def exhausted(event, final):
     ids = event.get("accepted_ids")
-    require(isinstance(ids, list), "Missing accepted tokens")
+    require(isinstance(ids, list) and all(type(i) is int and i >= 0 for i in ids), "Missing accepted tokens")
     n = len(ids)
     limit = POLICY["max_new_tokens"]
     reason = event.get("stop_reason")
     require((reason == "eos" and n < limit)
             or (reason == ("end_of_stream" if final else "max_tokens") and n == limit),
             "Stop reason/token count mismatch")
-    require(event.get("model_emitted_eos", reason == "eos") is (reason == "eos")
-            and event.get("raw_draft_tokens", n) == n, "Draft stop metadata mismatch")
+    require(event.get("model_emitted_eos") is (reason == "eos")
+            and type(event.get("raw_draft_tokens")) is int and event["raw_draft_tokens"] == n
+            and isinstance(event.get("accepted_text"), str) and (n > 0 or event["accepted_text"] == ""), "Draft stop metadata mismatch")
     return reason != "eos"
 
 
@@ -126,6 +88,8 @@ def check_turns(root, path, report):
             for t in range(last+1):
                 event = json.loads(next(turns, b"{}"), object_pairs_hook=unique)
                 require(event.get("utt_id") == record["id"] and event["turn_idx"] == t
+                        and all(type(event[k]) is int for k in ("turn_idx", "end_sample", "R_frames",
+                                                                "actual_resubmitted_old_frames"))
                         and event["policy"] == "fixed_holdback" and event["sampling_temperature"] == 0
                         and event["is_final_turn"] is (t == last) and event["end_of_speech_prompt"] is (t == last)
                         and event["end_sample"] == min(record["samples"], (t+1)*15360)
@@ -200,6 +164,7 @@ class PairedGate:
         config, _ = read(root/"launch.json", self.launch)
         require(config["decision"] == "ALLOW_G2_A" and config["reviewer"].strip(), "No written authorization")
         pin(config["run_id"])
+        self.catchup, self.review = wait_limits(config)
         self.approval = pin(config["approval"])
         self.cases = source_cases(root, self.approval)
         if rank == 0:
@@ -249,33 +214,55 @@ class PairedGate:
         return digest
 
     def wait(self, step, pause=time.sleep):
-        """Every rank waits outside collectives. A missing file never implies consent."""
-        require(step == MILESTONES[self.index], "Unexpected checkpoint")
+        """Short synchronized MIN polls during catch-up and external review."""
+
+        rt = self.runtime
+        phase = rt.phase if rt else lambda fn: fn()
         folder = self.root/f"gate_{step}"
-        folder.mkdir(exist_ok=True)
-        if self.rank == 0:
-            publish(folder/(self.arm+".ready"), dict(launch=self.launch, previous=self.previous,
-                    step=step, arm=self.arm, nonce=secrets.token_hex(32),
-                    checkpoint=snapshot(self.root, self.arm, step)))
+
+        def arrive():
+            require(step == MILESTONES[self.index], "Unexpected checkpoint")
+            folder.mkdir(exist_ok=True)
+            if self.rank == 0:
+                publish(folder/(self.arm+".ready"), dict(launch=self.launch, previous=self.previous,
+                        step=step, arm=self.arm, nonce=secrets.token_hex(32),
+                        checkpoint=snapshot(self.root, self.arm, step)))
+
         def until(ready):
-            if self.runtime is not None:
-                self.runtime.until(ready)
+            if rt:
+                rt.until(ready)
             else:
                 while not ready():
                     pause(5)
 
-        if self.runtime is not None:
-            self.runtime.begin_wait()
+        if rt:
+            rt.begin_wait()
+        phase(arrive)
+        until(lambda: all((folder/(a+".ready")).is_file() for a in ARMS))
+        phase(lambda: self._arrivals(step, folder))
+        if rt:
+            rt.begin_wait(self.review)
+            phase(lambda: self.verify_prefix(step) if self.rank == 0 else None)
         until(lambda: (folder/"decision.json").is_file())
-        digest = self.verify(step)
-        publish(folder/f"{self.arm}.{self.rank}.ack", dict(decision=digest))
+        digest = phase(lambda: self.verify(step))
+        if rt:
+            rt.phase(rt.guard)
+        phase(lambda: publish(folder/f"{self.arm}.{self.rank}.ack", dict(decision=digest)))
         acks = [folder/f"{a}.{r}.ack" for a in ARMS for r in range(8)]
         until(lambda: all(p.is_file() for p in acks))
-        for path in acks:
-            require(read(path)[0] == dict(decision=digest), "Ranks disagree on decision")
-        if self.runtime is not None:
-            self.runtime.limit = None
-        require(self.verify(step) == digest, "Decision changed during rendezvous")
+
+        def final_check():
+            require(all(read(path)[0] == dict(decision=digest) for path in acks), "Ranks disagree on decision")
+            require(self.verify(step) == digest, "Decision changed during rendezvous")
+            if rt and self.rank == 0:
+                self.verify_prefix(step)
+
+        phase(final_check)
+        if rt:
+            rt.phase(rt.guard)
+            rt.mutual(folder, "final", dict(session=rt.session, decision=digest))
+            rt.phase(rt.guard)
+            rt.limit = None
         self.previous = digest
         self.index += 1
         return digest
