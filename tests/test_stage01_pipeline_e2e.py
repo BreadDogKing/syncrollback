@@ -907,3 +907,92 @@ def test_fold_and_measured_quota_cli_receipts(tmp_path, monkeypatch):
         assert info["fixed_schedule_name"] == "Fixed@" + arm
         assert info["total_planned_old_frames"] == info["final_turn_received_old_frames"]
         assert info["total_actual_resubmitted_old_frames"] == receipts[arm]["s"][1]["actual_resubmitted_old_frames"]
+
+
+@pytest.mark.parametrize("policy", ["probe_only", "pre_decode_c2", "repeated_input_c2"])
+def test_adaptive_carry_and_drain(policy, monkeypatch):
+    import stage01.run_stage1_streaming as streaming
+
+    monkeypatch.setattr(streaming, "acoustic_plan", lambda *_: pytest.fail("legacy plan reused"))
+    requests = iter([0, 35, 23])
+
+    def predict(p):
+        assert p.shape == (1, 3, 40) and p.dtype == np.float32
+        return [next(requests)]
+
+    model = _FakeStreamingModel()
+    _, turns = stream_single_utterance(
+        model, np.zeros(3*15360 + 320, dtype=np.float32), utt_id="adaptive", tgt_lang="zh",
+        policy=policy, chunk_ms=960, probe=_TailTruncationProbe(), natural_end=False,
+        acoustic_detector=SimpleNamespace(mode="balanced", predict=predict))
+    assert [t["R_frames"] for t in turns] == [0, 35, 23, 0]
+    assert [t["actual_resubmitted_old_frames"] for t in turns] == [0, 0, 35, 23]
+    assert [t["adaptive_active"] for t in turns] == [False, True, True, False]
+    assert turns[0]["cut_in_unfinished_word"] and not turns[-1]["end_of_speech_prompt"]
+    full, kept = [48, 48, 83, 24], [48, 13, 60, 24]
+    assert [t["llm_draft_frames"] for t in turns] == (kept if policy == "pre_decode_c2" else full)
+    assert model.committed_audio_frames == (full if policy == "repeated_input_c2" else kept)
+
+
+@pytest.mark.parametrize("policy", ["sync_holdback_no_trunc", "sync_rollback_full", "selective_retain"])
+def test_adaptive_without_ch1_prescreen(policy):
+    class CleanProbe:
+        def predict_probs(self, raw):
+            z = torch.zeros(1, raw.shape[1])
+            return z, z, torch.ones_like(z)
+
+    requests = iter([23])
+    _, turns = stream_single_utterance(
+        _SemanticStreamingModel(), np.zeros(15360 + 320, dtype=np.float32),
+        utt_id="adaptive", tgt_lang="zh", policy=policy, chunk_ms=960,
+        probe=CleanProbe(), observer=object(), enable_external_tail_truncation=policy == "sync_rollback_full",
+        acoustic_detector=SimpleNamespace(mode="balanced", predict=lambda _: [next(requests)]))
+    first, last = turns
+    assert not first["cut_in_unfinished_word"] and first["adaptive_active"]
+    assert first["a_frames"] == first["adaptive_requested_frames"] == 23
+    assert last["actual_resubmitted_old_frames"] == first["R_frames"]
+    if policy == "selective_retain":
+        # The existing high-confidence anticipation rule can release this tail.
+        assert first["R_frames"] == 0
+    else:
+        assert first["R_frames"] >= 23
+    assert last["R_frames"] == last["adaptive_requested_frames"] == 0
+
+
+def test_adaptive_cli_defaults_and_controls(monkeypatch, tmp_path):
+    import stage01.run_stage1_streaming as streaming
+
+    path = tmp_path / "probe.pt"
+    path.write_bytes(b"fixture")
+    args = SimpleNamespace(policy="probe_only", frozen_protocol_json="", acoustic_mode=None,
+                           acoustic_model_dir=tmp_path, chunk_ms=None, probe_trigger=.5,
+                           max_retain_frames=35, probe_ckpt=str(path))
+    with pytest.raises(ValueError, match="frozen C2"):
+        streaming.configure_acoustics(args)
+    monkeypatch.setattr(streaming, "C2_SHA256", streaming.sha256(path.read_bytes()).hexdigest())
+    monkeypatch.setattr(streaming, "AcousticDetector", lambda folder, mode: (folder, mode))
+    assert streaming.configure_acoustics(args) == (tmp_path, "balanced") and args.chunk_ms == 960
+    args.acoustic_model_dir = None
+    for policy in ("semantic_only", "fixed_holdback", "mfa_word_holdback", "no_retain"):
+        args.policy = policy
+        assert streaming.configure_acoustics(args) is None
+    args.policy = "probe_only"
+    args.frozen_protocol_json = "frozen"
+    assert streaming.configure_acoustics(args) is None
+    args.acoustic_mode = "balanced"
+    with pytest.raises(ValueError, match="unfrozen"):
+        streaming.configure_acoustics(args)
+
+def test_adaptive_selective_protects_tail_without_anticipation():
+    class QuietDraft(_FakeStreamingModel):
+        def draft_turn(self, *args, **kwargs):
+            draft = super().draft_turn(*args, **kwargs)
+            draft.draft_to_audio_attn = torch.zeros(1, draft.num_audio_frames_in_turn)
+            draft.draft_to_audio_attn[0, -1] = 1
+            return draft
+
+    _, turns = stream_single_utterance(
+        QuietDraft(), np.zeros(15360 + 320, dtype=np.float32), utt_id="tail", tgt_lang="zh",
+        policy="selective_retain", chunk_ms=960, probe=_TailTruncationProbe(), observer=object(),
+        acoustic_detector=SimpleNamespace(mode="balanced", predict=lambda _: [23]))
+    assert turns[0]["R_frames"] == turns[1]["actual_resubmitted_old_frames"] == 23

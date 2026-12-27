@@ -24,6 +24,7 @@ Outputs inside `--output-dir`:
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 from hashlib import sha256
 import json
 import logging
@@ -39,6 +40,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from proposed_modules.adaptive_acoustic import AcousticDetector, C2_SHA256, PRESETS, tail_probabilities
 from proposed_modules.backbone_simulsense import WhisperQwenSTModel  # noqa: E402
 from proposed_modules.coverage_state import AudioColumnMap, CoverageState, LEGACY_K8  # noqa: E402
 from proposed_modules.device_compat import (  # noqa: E402
@@ -107,6 +109,32 @@ SEMANTIC_POLICIES = {"semantic_only", "sync_holdback_no_trunc"} | ROLLBACK_POLIC
 VERSIONED_POLICIES = {"sync_rollback_v1", "sync_rollback_v2", "sync_rollback_v3"}
 
 
+ADAPTIVE_POLICIES = {"probe_only", "repeated_input_c2", "pre_decode_c2", "selective_retain",
+                     "sync_holdback_no_trunc"} | ROLLBACK_POLICIES
+
+
+def configure_acoustics(args) -> Optional[AcousticDetector]:
+    """Resolve new CLI experiments once, preserving frozen protocols and controls."""
+    eligible = args.policy in ADAPTIVE_POLICIES and not args.frozen_protocol_json
+    mode = args.acoustic_mode or ("balanced" if eligible else "legacy")
+    if args.chunk_ms is None:
+        args.chunk_ms = 1000 if mode == "legacy" else 960
+    if mode == "legacy":
+        if args.acoustic_model_dir:
+            raise ValueError("Acoustic model directory supplied for a control or legacy run")
+        return None
+    if not eligible or args.probe_trigger != .5 or (args.chunk_ms, args.max_retain_frames) != (960, CAP):
+        raise ValueError("Adaptive acoustics require an unfrozen acoustic arm, 960 ms, cap 35 and no trigger override")
+    if not args.probe_ckpt:
+        args.probe_ckpt = str(REPO_ROOT / "runs/en_zh_960ms_3track_20261214_r1/train_r1/npu_run/C2.pt")
+    if sha256(Path(args.probe_ckpt).read_bytes()).hexdigest() != C2_SHA256:
+        raise ValueError("Adaptive acoustics require the frozen C2 checkpoint")
+    default_dir = ("runs/acoustic_runner_20261227_r1/trees" if np.lib.NumpyVersion(np.__version__) < "2.0.0"
+                   else "runs/acoustic_onset_adaptive_20261227_r1")
+    folder = args.acoustic_model_dir or REPO_ROOT / default_dir
+    return AcousticDetector(Path(folder), mode)
+
+
 def _decoded_parts(tokenizer, token_ids):
     parts = [""]
     for end in range(1, len(token_ids)+1):
@@ -148,6 +176,7 @@ def stream_single_utterance(
     mfa_error: Optional[str] = None,
     fixed_quotas: Optional[Sequence[int]] = None,
     probe_trigger: float = 0.5,
+    acoustic_detector: Optional[AcousticDetector] = None,
     empty_policy: str = "E0",
     tau_commit: float = .5,
     tau_hes: Optional[float] = None,
@@ -169,6 +198,11 @@ def stream_single_utterance(
     online = policy in {"probe_only", "repeated_input_c2", "pre_decode_c2"}
     if not 0 <= probe_trigger <= 1 or (not online and probe_trigger != 0.5):
         raise ValueError("Invalid probe trigger or policy")
+    if acoustic_detector is not None:
+        if policy not in ADAPTIVE_POLICIES or probe is None or probe_trigger != .5:
+            raise ValueError("Adaptive mode requires a C2 acoustic policy without a trigger override")
+        if (sr, chunk_samples, spf, max_retain_frames) != (16000, CHUNK, FRAME, CAP):
+            raise ValueError("Adaptive mode requires 16 kHz, 960 ms, 20 ms frames and cap 35")
     semantic_policy = policy in SEMANTIC_POLICIES
     independent = online or policy in {"mfa_word_holdback", "pre_decode_fixed", "pre_decode_mfa"}
     if independent:
@@ -260,8 +294,10 @@ def stream_single_utterance(
         selection = {}
         probe_channels = None
         if probe is not None and S > 0 and not (independent and is_final_turn):
-            p_b, p_u, p_a = probe.predict_probs(raw_whisper_states)
-            probe_channels = tuple(x[0].detach().float().cpu().numpy() for x in (p_b,p_u,p_a))
+            channels = torch.stack(probe.predict_probs(raw_whisper_states), dim=1).detach().float().cpu()
+            p_b, p_u, p_a = channels.unbind(1)
+            if semantic_policy:
+                probe_channels = channels[0].tolist()
             boundary_info = extract_tail_boundary_candidates(
                 p_b[0].cpu(),
                 p_u[0].cpu(),
@@ -270,11 +306,30 @@ def stream_single_utterance(
                 unfinished_cut_threshold=probe_trigger,
             )
 
+        acoustic_audit = {}
+        adaptive = None
+        if acoustic_detector is not None:
+            requested = 0
+            if not is_final_turn:
+                if (boundary_info is None or raw_whisper_states.shape[1] != S
+                        or channels.shape != (1, 3, S) or S != 48 + carried_samples // FRAME):
+                    raise ValueError("Invalid adaptive C2 slice or carry")
+                tail = tail_probabilities((p_b, p_u, p_a), [S])
+                requested = int(acoustic_detector.predict(tail)[0])
+                if not 0 <= requested <= CAP:
+                    raise ValueError("Invalid adaptive frame count")
+            adaptive = dict(planned=requested, raw_frames=requested, peak=None, margin=0, fallback=False)
+            acoustic_audit = dict(acoustic_mode=acoustic_detector.mode, adaptive_active=requested > 0,
+                                  adaptive_requested_frames=requested,
+                                  c2_has_candidate=bool(boundary_info and boundary_info.candidates))
+            if actual_resubmitted_old_frames * FRAME != carried_samples:
+                raise ValueError("Adaptive old-frame receipt mismatch")
+
         preplanned_retain_frames = 0
         draft_embeds = adapted_embeds
         if pre_decode and not is_final_turn:
             if policy == "pre_decode_c2":
-                selection = dict(acoustic_plan(boundary_info, S), trigger=probe_trigger)
+                selection = adaptive or dict(acoustic_plan(boundary_info, S), trigger=probe_trigger)
             elif policy == "pre_decode_mfa":
                 reference = reference_cut(word_intervals, next_cursor)
                 required = reference['required'] or 0
@@ -316,11 +371,15 @@ def stream_single_utterance(
                 if has_attention_evidence
                 else torch.zeros((len(draft_out.draft_token_ids), S), dtype=torch.float32)
             )
+            coordination_info = boundary_info
+            if adaptive is not None:
+                coordination_info = replace(boundary_info, cut_in_unfinished_word=requested > 0,
+                                            ended_at_word_boundary=requested == 0, unfinished_tail_frames=requested)
             boundary_decision = coordinate_text_commit_and_tail_retention(
                 draft_token_ids=draft_out.draft_token_ids,
                 draft_token_probs=draft_out.draft_token_probs,
                 draft_to_audio_attn=attn_mat,
-                boundary_info=boundary_info,
+                boundary_info=coordination_info,
                 allow_external_draft_truncation=effective_external_truncation,
                 stop_reason=draft_out.stop_reason,
                 max_retain_audio_frames=max_retain_frames,
@@ -340,8 +399,10 @@ def stream_single_utterance(
             decision_start = time.perf_counter()
             _, unfinished, activity = probe_channels if probe_channels is not None else ([], [], [])
             peaks = [x.frame_idx for x in boundary_info.candidates] if boundary_info else []
-            acoustic_selection = acoustic_plan(boundary_info, S) if boundary_info else {
-                "planned": 0, "fallback": False}
+            acoustic_selection = adaptive
+            if acoustic_selection is None:
+                acoustic_selection = acoustic_plan(boundary_info, S) if boundary_info else {
+                    "planned": 0, "fallback": False}
             acoustic_frames = int(acoustic_selection["planned"])
             maps = [AudioColumnMap(
                 column_start=int(m["column_start"]), column_end=int(m["column_end"]),
@@ -385,7 +446,7 @@ def stream_single_utterance(
         elif independent:
             if online:
                 if not pre_decode:
-                    selection = dict(acoustic_plan(boundary_info, S), trigger=probe_trigger)
+                    selection = adaptive or dict(acoustic_plan(boundary_info, S), trigger=probe_trigger)
             else:
                 if not pre_decode:
                     reference = reference_cut(word_intervals, next_cursor)
@@ -527,7 +588,9 @@ def stream_single_utterance(
                 "model_emitted_eos": draft_out.stop_reason.value == "eos",
                 **commit_flags(draft_out.stop_reason.value, draft_out.draft_token_ids, accepted_ids),
                 "R_frames": int(planned_retain_frames),
-                "a_frames": semantic_audit.get("a_frames", planned_retain_frames if online else 0),
+                **acoustic_audit,
+                "a_frames": semantic_audit.get("a_frames", acoustic_audit.get(
+                    "adaptive_requested_frames", planned_retain_frames if online else 0)),
                 "e_frames": semantic_audit.get("e_frames", 0),
                 "pre_tail_safe_eos": bool(pre_tail_safe_eos),
                 "external_rule_truncated": bool(external_rule_truncated),
@@ -595,6 +658,7 @@ def run_stage1_dataset(
     max_kv_len: Optional[int] = None,
     streaming_prompt_mode: str = "standard",
     probe_trigger: float = 0.5,
+    acoustic_detector: Optional[AcousticDetector] = None,
     empty_policy: str = "E0",
     tau_commit: float = .5,
     tau_hes: Optional[float] = None,
@@ -607,6 +671,8 @@ def run_stage1_dataset(
     exploration_config_bytes: Optional[bytes] = None,
 ) -> Dict[str, Any]:
     """Run a manifest with an explicit boolean natural_end on every record."""
+    if acoustic_detector is not None and (frozen_protocol_sha256 or ddev_parameters_by_id is not None):
+        raise ValueError("Adaptive experiments require a separate run from the frozen protocol")
     for idx, rec in enumerate(records):
         if type(rec.get("natural_end")) is not bool:
             raise ValueError(f"Record {idx} needs an explicit boolean natural_end")
@@ -641,7 +707,7 @@ def run_stage1_dataset(
             chunk_ms=chunk_ms,
             max_new_tokens=max_new_tokens,
             probe=probe,
-            probe_trigger=probe_trigger,
+            probe_trigger=probe_trigger, acoustic_detector=acoustic_detector,
             empty_policy=empty_policy, tau_commit=row_tau_commit, tau_hes=tau_hes,
             coverage_options=row_coverage_options,
             observer=observer,
@@ -679,6 +745,10 @@ def run_stage1_dataset(
         whisper_left_context_ms=getattr(model, "whisper_left_context_ms", -1),
         whisper_do_normalize=getattr(model, "whisper_do_normalize", False),
     )
+    if acoustic_detector is not None:
+        summary["acoustic_mode"] = acoustic_detector.mode
+        summary["acoustic_parameters"] = PRESETS[acoustic_detector.mode]
+        summary["acoustic_tree_sha256"] = acoustic_detector.digests
     if ddev_parameters_by_id is not None:
         if set(ddev_parameters_by_id) != {str(r.get("id") or r.get("utt_id") or "") for r in records}:
             raise ValueError("Frozen D_dev parameters do not cover the selected manifest shard")
@@ -728,7 +798,7 @@ def main() -> None:
         "--policy",
         required=True,
         choices=["no_retain", "repeated_input", "fixed_holdback", "selective_retain", "probe_only",
-                 "mfa_word_holdback", "repeated_input_c2", "semantic_only",
+                 "mfa_word_holdback", "repeated_input_c2", "pre_decode_c2", "semantic_only",
                  "sync_holdback_no_trunc", "sync_rollback_full", "sync_rollback_v1",
                  "sync_rollback_v2", "sync_rollback_v3"],
     )
@@ -747,7 +817,10 @@ def main() -> None:
     parser.add_argument("--probe-trigger", type=float, default=0.5)
     parser.add_argument("--probe-ckpt", default="")
     parser.add_argument("--heads-json", default="")
-    parser.add_argument("--chunk-ms", type=int, default=1000)
+    parser.add_argument("--acoustic-mode", choices=["legacy", *PRESETS],
+                        help="New C2 acoustic arms default to balanced. Frozen protocols and controls stay legacy.")
+    parser.add_argument("--acoustic-model-dir", type=Path)
+    parser.add_argument("--chunk-ms", type=int)
     parser.add_argument("--max-new-tokens", type=int, default=48)
     parser.add_argument("--fixed-mean-frames", type=float, default=15.0)
     parser.add_argument(
@@ -776,6 +849,10 @@ def main() -> None:
     parser.add_argument("--whisper-left-context-ms", type=int, default=-1)
     parser.add_argument("--whisper-do-normalize", action="store_true")
     args = parser.parse_args()
+    try:
+        acoustic_detector = configure_acoustics(args)
+    except (ValueError, OSError, ImportError) as exc:
+        parser.error(str(exc))
     if args.policy not in ROLLBACK_POLICIES:
         args.disable_external_truncation = not args.enable_external_truncation
 
@@ -937,7 +1014,7 @@ def main() -> None:
         probe=probe,
         observer=observer,
         fixed_mean_frames=fixed_mean,
-        probe_trigger=args.probe_trigger,
+        probe_trigger=args.probe_trigger, acoustic_detector=acoustic_detector,
         empty_policy=args.empty_policy, tau_commit=args.tau_commit, tau_hes=args.tau_hes,
         max_retain_frames=args.max_retain_frames,
         enable_external_tail_truncation=not args.disable_external_truncation,
@@ -950,6 +1027,8 @@ def main() -> None:
         fixed_schedule_arm=args.fixed_schedule_arm or None,
         exploration_config_bytes=exploration_config_bytes,
     )
+    if acoustic_detector is not None:
+        summary["c2_sha256"] = C2_SHA256
     summary["shard_idx"] = args.shard_idx
     summary["num_shards"] = args.num_shards
     summary["multiturn_adapter_dir"] = args.multiturn_adapter_dir or None
