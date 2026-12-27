@@ -1,0 +1,69 @@
+{
+  "base": "1a09472b941e479600eb8939fae11a99bcdbe75d",
+  "status": "HOLD",
+  "synthetic": {
+    "custody": "55c633cb80e398153966c711549f4a1e8f18e6e87216e2766233528ccafbc330",
+    "packets": [
+      {
+        "lane": 0,
+        "filename": "path_b_synthetic_0.zip",
+        "bytes": 109633446,
+        "sha256": "77a5a341058d08a4d88537660244b8f0c51b0f4218a9b60655d706c3179caa87"
+      },
+      {
+        "lane": 1,
+        "filename": "path_b_synthetic_1.zip",
+        "bytes": 109633446,
+        "sha256": "b3e924540ef0d450ecda6aa0663961964cc9ee8c71002d13eecf5ecf2f18cff9"
+      }
+    ]
+  },
+  "legacy": {
+    "status": "PENDING_ORIGINAL_SEALS",
+    "reviewer_reported_heads": [
+      "cb68f3353d20e5e53009137c6d9805d2182db75c53ad30715142797a1152762c",
+      "0e5178b1a417e9b13f942d715b6348e05bb1e90fc7ecf6bbcf2732969bc7f54d"
+    ],
+    "source_issuance": "d42ff3b4d80ff6225ecb48e3854f6cf1e64588d12f5b19b30b01a5f367dd0fd8",
+    "starts_recomputed": 2,
+    "expected_boxes": 18,
+    "verified_real_seals": 0,
+    "required": 18,
+    "roster_sha256": "e0ff412167a9496b5e096ee389d01f1e41220c87cf22b09c571f7543cc16fbe7",
+    "verifier_sha256": "555ed75b45378fffda8793d1ca211b97d61519fa31eb33946b1fe992f562ad3b"
+  },
+  "targeted": {
+    "cpu_tests": 44,
+    "log_sha256": "c8566a67c903973519ea99c928ed8e014c2860bf50a51934911ae2738be8c992",
+    "live_acp": false,
+    "simulated_stdio": true,
+    "scope": "historical incremental suite"
+  },
+  "probes": {
+    "planned": 5,
+    "total_wall_seconds": 15600,
+    "submitted": 7,
+    "hardware_verified": true,
+    "whitelist_sha256": "2b28804b3565366fd5c892d631f352572ebbce679c8b90af4ec7b4645212d9cb",
+    "selected_jobs": 5,
+    "selected_wall_seconds": 7456,
+    "summary": "NPU_ZERO_UPDATE_PROBE_SUMMARY.json",
+    "summary_sha256": "7e3def8af67144851b564506d160229e3dafa53094e49bb46482d60ae7a491d3",
+    "receipt_type": "*.probe",
+    "historical_startup_attempts": 10,
+    "submitted_scope": "All seven VC submissions at 84a53e6, including two additional attempts. Ten earlier startup attempts excluded. total_wall_seconds is the five-scenario budget."
+  },
+  "baseline": true,
+  "training_updates": 0,
+  "pr15_regression": {
+    "passed": 115,
+    "command": "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests/test_native_intake.py tests/test_paired_safety.py tests/test_pathb.py tests/test_probe_guards.py tests/test_paired_consensus.py -q",
+    "evidence": "Host CPU. No live ACP. Warmup case also passed separately against the archived snapshot."
+  },
+  "current_bindings": "G2_A_BINDINGS.json",
+  "bindings_sha256": "31c909d09dda784e2e58e489f691968827c5cd9b87a1535ade7f985491aab9ea",
+  "approval_sha256": "231b9fe1d0cd51c77af6e69af153711476994ebd6151956cb143d83b89bff1be",
+  "baseline_sha256": "c348222f9edbcb736806f70add01ba184f900f3c76246a7598633bc223e28104",
+  "probe_evidence_index_sha256": "700af9a419e45e82418af19a5bff620f9a0513a9cc6b5b979ae94550a59427f8",
+  "probe_archive_sha256": "0d63aacd6d198ea57d4e2c93ed9d6920a509260d0c4f8ed5a4dc0a052baff990"
+}

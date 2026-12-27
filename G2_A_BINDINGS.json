@@ -1,0 +1,179 @@
+{
+  "scope": "En-Zh G2-A proposal only. Not a signed launch. Bind final Git commit, fresh run_id and actual reviewer at issuance.",
+  "source": {
+    "mode": "direct_prefix_asr_v1",
+    "valid": 18,
+    "total": 21,
+    "turns": 186,
+    "blind": false,
+    "human_listening": false,
+    "independent_gold": false,
+    "reviewer": "Codex executor (GPT-6) with prior source text and proposition exposure",
+    "anchors_zero_based": {
+      "A01": 1,
+      "A02": 6,
+      "A03": 3,
+      "A04": null,
+      "A05": 3,
+      "A06": null,
+      "A07": 2,
+      "A08": 4,
+      "A09": null,
+      "A10": 3,
+      "A11": 5,
+      "A12": 3,
+      "A13": 5,
+      "A14": 3,
+      "A15": 4,
+      "A16": 4,
+      "A17": 3,
+      "A18": 6,
+      "A19": 2,
+      "A20": 9,
+      "A21": 3
+    },
+    "unknown": {
+      "A04": "Unresolved subject in the early isolated prefix",
+      "A06": "Name cut at left edge",
+      "A09": "Adjacent speech and missing tail"
+    },
+    "files_sha256": {
+      "source.lock.json": "0867a7809e68ba4df3febd1a774acc1696d180cb3721ec53fcc05acae5606540",
+      "A_safety.jsonl": "8fb44c0566b08910f97089d2042ce1f293798144f6d160502eb6372c5b41267f",
+      "source_review.json": "706ea593514e6ee46ce449e17dba5f9ec9107e72502e72bcf3d497857b28839b",
+      "approval.json": "231b9fe1d0cd51c77af6e69af153711476994ebd6151956cb143d83b89bff1be",
+      "ctc.py": "933942489f4c666c589d7caa8ff3f7424ff981cbacb8082402b31a8e0e143b82",
+      "shards.py": "e7c629d9e44cb845081b730219fd93b08198b18c36c1b05dd5acebacaa87def6",
+      "combine.py": "cec208ede12352254916659b0e5023a1847e7bd4a018d4c30b2d7888e88ec71e",
+      "ctc.jsonl": "660674e4b5a8f140b926b19f499c762858efd6f9d97961009eddc62f495f9e0c",
+      "whisper.py": "e9825b44092a7d0528e2094a4a219a3c79e35c362eac29941ccf80274cfda1e2",
+      "corroborate.jsonl": "5f10d8e995cff76acdf5b899dbf56ec9cadbefa592411e91f278561430a78f56",
+      "review.py": "4db75401784d0df35f7d7c2ce25fee9d9bbd169d49ea1f08077a90097c3fc261"
+    },
+    "model_weights_sha256": {
+      "wav2vec_vox_960h_pl": "100fc8032f225fca9f071490224850c775a86d90d332bf2b8f10d3e8143090a5",
+      "whisper_large_v3": "a8e94b85976e5864ba3e9525c7e6c83b2a1eca42d4b797a0c7c24d778e40fd95"
+    }
+  },
+  "baseline": {
+    "arm": "base",
+    "step": 0,
+    "checkpoint": "c91744871d328284bc894e28c27ec919eb799c0163da7093d3bcbe8e65621e06",
+    "approval": "231b9fe1d0cd51c77af6e69af153711476994ebd6151956cb143d83b89bff1be",
+    "device": "Ascend910B4-1",
+    "resources": [
+      1,
+      20,
+      120
+    ],
+    "status": "Completed",
+    "queue_seconds": 4,
+    "wall_seconds": 769,
+    "total_turn_compute_seconds": 406.599,
+    "turns": 186,
+    "eos": 186,
+    "policy": {
+      "chunk_ms": 960,
+      "external_truncation": false,
+      "greedy": true,
+      "max_new_tokens": 48,
+      "retain": 18
+    },
+    "totals": {
+      "capped": 0,
+      "early": 11,
+      "empty": 0,
+      "final_only": 0,
+      "stall": 0,
+      "wrong": 6
+    },
+    "semantic_denominator": 18,
+    "mechanical_denominator": 21,
+    "files_sha256": {
+      "baseline.judgments.json": "5e07e681531cdd7975d46ddb57f98d1b8499c52e9056857303bf1f6f733eac94",
+      "baseline.turns": "60a42df42bfebe723343838e776bffca7d3486d799548aaa8a18ef3ed7d4025f",
+      "baseline.json": "c348222f9edbcb736806f70add01ba184f900f3c76246a7598633bc223e28104",
+      "baseline.started": "ea2c0a2b418b797a6f70a7b7991de22bbf78321b49ce512ba7303615a5db81de",
+      "baseline.unscored.json": "44579adbff298f033f1cab9a3d24ca8d614d4c5bf6ac64758a8ae8ca6eb88667",
+      "inputs.sha256": "c289736aec41bc2556ed2b5e2c4fa81db55cde56f97173f6487165f79d9374fd",
+      "baseline.sh": "253d4d90f796a576b335fff371f15f3af9fd322905bc6aa30aa5b904801a70d8",
+      "terminal.row": "0d8fb71ead0c159e028e2ec5f051e4b257132c76321c4510803268012277f64f",
+      "info_terminal.log": "82d2d2ef018161bd3153c3c376442540f97654fde5ed39e8cb09ba4a085b3108",
+      "safety_baseline.py": "0280ee321bb9cf5e393dab8546af0d55ff9fe0059a30fadfb380377a30476ffb",
+      "direct_safety.py": "927c9070d8756a7d6e0628a4ac8bba7008385de5286086375810752285c5a781",
+      "paired_safety.py": "cd786b917f270ffdf51e763e1e8316de8c7e252b6588fdb512ebdf2aed185c93",
+      "safety_report.py": "575ef551ad6f8b31623acd14b4e4895b34d0365fa38ad8e3b75099aad1a0478a",
+      "score_base.py": "881de318df96cc14b1425468ef004ce97008446c80b5de80819ba0bb7130c267"
+    },
+    "provenance": "Single-device baseline used the original decoder plus direct source admission. The later shared monitor helper was CPU tested. No live paired evaluation.",
+    "judgments": "Executor read cumulative committed translations with source references and identities visible. No independent human labels.",
+    "warnings": [
+      "torchvision image extension symbol warning in pinned image",
+      "peft reported an existing peft_config while loading the frozen step_0 adapter. The job completed and checkpoint identity plus trajectory checks passed. This is retained for reviewer assessment."
+    ],
+    "warning_scope": "Warnings were not converted into a quality claim. No paired training was started."
+  },
+  "tests": {
+    "snapshot": "84a53e6129ffefe15d8d6f6d8557bb50126016fd",
+    "passed": 444,
+    "warnings": 1,
+    "log_sha256": "343bdf90c270958c7ec1a3fb40cc721d87a5135087977112a654ceb953e72602",
+    "post_change_passed": 450,
+    "post_change_warnings": 1,
+    "post_change_log_sha256": "5253e88768380cae60dfa8d2aa45351602cca2a9c3c7a46abe51dcec7c3e9575",
+    "command": "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -B -c 'import sys; sys.modules[\"bitsandbytes\"]=sys.modules[\"torch_npu\"]=None; import pytest; sys.exit(pytest.main([\"-p\",\"no:cacheprovider\",\"-q\",\"tests/\"]))'",
+    "runtime": "Linux aarch64, pinned offline Ascend image with project overlay and cryptography, CPU only",
+    "simulated_vc_submission": true,
+    "real_vc_training": false
+  },
+  "launch_proposal": {
+    "decision": "HOLD",
+    "approval": "231b9fe1d0cd51c77af6e69af153711476994ebd6151956cb143d83b89bff1be",
+    "baseline": "c348222f9edbcb736806f70add01ba184f900f3c76246a7598633bc223e28104",
+    "environment_sha256": "707415ebe423725fae4c2238324a667cb652599c0b70bfb91a7d0651af4c9580",
+    "run_id": null,
+    "reviewer": null,
+    "code_commit": null,
+    "steps_per_arm": 500,
+    "monitor_steps": [
+      64,
+      128,
+      250
+    ],
+    "CATCHUP_SECONDS": 3600,
+    "REVIEW_SECONDS": 6900,
+    "JOB_WALL_SECONDS": 64800
+  },
+  "monitor_estimate": {
+    "two_sequential_jobs_equivalent_seconds": 1538,
+    "remaining_seconds_in_review_window": 5362,
+    "evidence": "2 x baseline VC wall (1538 s), excludes queue. This is only a wall-time proxy, not a measured paired 42-case evaluation. One-device sequential inference estimate leaves 5362 s in the 6900 s review window for queue, scoring and verification."
+  },
+  "training_inputs_sha256": {
+    "control.jsonl": "3f75fd520aa730e54876458ae65cd9a46ed7af79cdf35c4747af7dc352045af0",
+    "fixed0.jsonl": "aee944435a20ea623485fe2335894c4bea1f55fd585956addf573544f51257e9",
+    "fixed18.jsonl": "1901dbc6d43c6faa84031b6e3989f203e2b573d3af2bea035cc9c0f37b84694a"
+  },
+  "training_resources_per_node": {
+    "npu": 8,
+    "cpu": 160,
+    "memory_GiB": 960
+  },
+  "nodes": 2,
+  "code_sha256": {
+    "stage01/check_safety_source.py": "b260794470c83898513c2fc689a3591c55238995215b92b8187eacbed2980157",
+    "stage01/direct_safety.py": "927c9070d8756a7d6e0628a4ac8bba7008385de5286086375810752285c5a781",
+    "stage01/paired_safety.py": "cd786b917f270ffdf51e763e1e8316de8c7e252b6588fdb512ebdf2aed185c93",
+    "stage01/safety_baseline.py": "c0dabe738b0e1df27576ab49dddc86c1c3ab6c86322cb7fd4cc8f8ce30745d5c",
+    "stage01/safety_monitor.py": "22df85e636bfe92928dc2ac196c3c6317c09f0f260067165554efbe6e2892917",
+    "stage01/safety_report.py": "575ef551ad6f8b31623acd14b4e4895b34d0365fa38ad8e3b75099aad1a0478a",
+    "stage01/paired_common.py": "d66d639cbb92a4faaf660fdb1f6a8a8c9a459c1b918e513f1d35690f60d036e6",
+    "stage01/paired_preflight.py": "1e69b094dd97aca75cd8db2f2ef29e13dc5bacaf5c9fa4f4fe034af3de1b46b4",
+    "stage01/paired_probe.py": "e5fe790ef437ae014dc039fdea8fd9e9a783b32c0a7c56d8d0628520e8401fde",
+    "stage01/paired_runtime.py": "4c9b89b0785d04bd055ea36acd5d532d6b3df6f913fd792bac329d938e69a4ba",
+    "stage01/train_sft_v2.py": "85953fc9b01eb57654ef5f3153cb9aac7a5fc4234aa7012efb474cd8a6227f68",
+    "scripts/paired_job.py": "2c3059a2ad0107882f96dd89b5f1be3c3a26b34161bebcdde8eedf2808e81e48",
+    "scripts/run_paired_node.sh": "b52bf7db7cdc2ec001842eff52d560cc5054b6d16120645e0a7d0bbca35371fd",
+    "scripts/submit_paired.sh": "ec63c6cf38415c6936cf99bfad4469996ee952be11f18bf1736369d36678e8fd"
+  }
+}

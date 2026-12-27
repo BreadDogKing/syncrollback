@@ -8,14 +8,18 @@ import json
 import os
 from pathlib import Path
 import time
+import signal
+import uuid
 from zipfile import ZipFile, ZIP_STORED
 
 from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 if __package__:
+    from .native_batches import MODE, RULE, binding, split, validate_batch, acp_frame
     from .prefix_intake import digest, validate_declaration
 else:
+    from native_batches import MODE, RULE, binding, split, validate_batch, acp_frame
     from prefix_intake import digest, validate_declaration
 
 
@@ -101,9 +105,22 @@ def verify(public, raw):
     return value
 
 
-def wait_file(path, pause):
+def limit(name, default):
+    seconds = int(os.environ.get(name, default))
+    check(seconds > 0, "Invalid "+name)
+    return seconds
+
+
+def before(deadline):
+    if time.monotonic() >= deadline:
+        raise TimeoutError("Listening deadline exceeded")
+
+
+def wait_file(path, pause, deadline):
     while not path.exists():
-        pause(1)
+        before(deadline)
+        pause(min(1, max(0, deadline-time.monotonic())))
+    before(deadline)
     return path.read_bytes()
 
 
@@ -117,15 +134,72 @@ def send(relay, name, data):
         temp.unlink()
 
 
+def receive_peer(peer, last):
+    check((timestamp(peer["utc"])-datetime.now(timezone.utc)).total_seconds() <=
+          limit("NATIVE_CLOCK_SKEW", 60), "Future peer UTC")
+    check(timestamp(peer["utc"]) > last, "Non-monotone peer UTC")
+
+
+def collect_batches(task, files, folder, d, index, seen, pause, deadline):
+    answers, audit = [], []
+    for i, (spec, data) in enumerate(split(task, files)):
+        current = folder/f"batch-{i:02}"
+        current.mkdir()
+        expected = binding(d, index, spec, i)
+        seal(current/"request.json", data)
+        seal(current/"binding.json", encode(expected))
+        seal(current/"READY", encode(dict(index=i)))
+        print("CURRENT", current, spec["request_bytes"], flush=True)
+        cutoff = min(deadline, time.monotonic()+limit("NATIVE_BATCH_SECONDS", 900))
+        while True:
+            path = current/"submit.json"
+            proposal = wait_file(path, pause, cutoff)
+            check((current/"request.json").read_bytes() == data, "Request changed")
+            try:
+                result = decode(proposal)
+                check(isinstance(result, dict) and isinstance(result.get("answer"), str), "Bad submission")
+                raw = result["answer"].encode()
+                subset = dict(task, rows=task["rows"][spec["start"]:spec["end"]])
+                validated = validate_answer(subset, raw)
+                receipt = result["receipt"]
+                check(isinstance(receipt, dict) and isinstance(receipt.get("acp"), dict),
+                      "Missing ACP frame")
+                frame = acp_frame(data, receipt["acp"]["session"])
+                check(receipt["acp"]["frame_sha256"] == digest(frame), "Frame mismatch")
+                validate_batch(d, expected, receipt, raw, seen)
+            except (TypeError, ValueError, KeyError, AttributeError) as err:
+                rejected = current/("rejected-"+uuid.uuid4().hex)
+                path.rename(rejected)
+                rejected.chmod(0o400)
+                seal(rejected.with_suffix(".reason"), encode(dict(reason=type(err).__name__, utc=instant(),
+                                                                 sha256=digest(proposal))))
+                print("INVALID", current, type(err).__name__, flush=True)
+                continue
+            before(cutoff)
+            check(path.read_bytes() == proposal, "Submission changed during validation")
+            seal(current/"accepted", digest(proposal).encode())
+            answers.extend(validated)
+            break
+        audit.append(result)
+        (current/"submit.json").chmod(0o400)
+        current.chmod(0o500)
+    folder.chmod(0o500)
+    return encode(answers), encode(audit)
+
+
 def run(package, work, relay, declaration, pause=time.sleep):
     """One run only. The coordinator owns work, the listener sees only inbox/NN."""
+    total = time.monotonic()+limit("NATIVE_TOTAL_SECONDS", 28800)
     meta = decode((package/"issue.json").read_bytes())
     d = decode(declaration.read_bytes())
     validate_declaration(d)
     check(d["issue_nonce"] == meta["nonce"], "Wrong declaration or issue")
     check(set(d) == set(meta["declaration_fields"]), "Unexpected declaration fields")
-    seal(package/".started", encode(dict(nonce=meta["nonce"], utc=instant())))
+    check(meta.get("mode") == MODE and meta.get("rule") == RULE and d.get("mode") == MODE,
+          "Suspended or incompatible issue")
     work.mkdir(mode=0o700)
+    seal(package/".started", encode(dict(nonce=meta["nonce"], utc=instant())))
+    seen = set()
     relay.mkdir(exist_ok=True)
     inbox = work/"inbox"
     inbox.mkdir()
@@ -138,6 +212,7 @@ def run(package, work, relay, declaration, pause=time.sleep):
     last = timestamp(meta["issued"])
     for index, phase_sha in enumerate(meta["stages"]):
         check(not (relay/(meta["nonce"]+f"-{index:02}.seal")).exists(), "Issue already used")
+        end = min(total, time.monotonic()+limit("NATIVE_STAGE_SECONDS", 3600))
         tag = f"{index:02}"
         material = Fernet(key.encode()).decrypt((package/(tag+".bin")).read_bytes())
         check(digest(material) == phase_sha, "Stage changed")
@@ -146,44 +221,33 @@ def run(package, work, relay, declaration, pause=time.sleep):
         task = decode(files["task.json"])
         folder = inbox/tag
         folder.mkdir()
-        for filename, blob in files.items():
-            seal(folder/filename, blob)
-        seal(folder/"READY", encode(dict(kind=task["kind"], count=len(task["rows"]))))
-        print("CURRENT", folder, task["kind"], len(task["rows"]), flush=True)
-        raw = wait_file(folder/"submit.json", pause)
-        while True:
-            try:
-                validate_answer(task, raw)
-                break
-            except (ValueError, TypeError) as error:
-                print("INVALID", error, "write a corrected submit.json", flush=True)
-                old = raw
-                while raw == old:
-                    pause(1)
-                    raw = wait_file(folder/"submit.json", pause)
-        check(all((folder/n).read_bytes() == b for n, b in files.items()), "Prompt changed")
-        (folder/"submit.json").chmod(0o400)
-        folder.chmod(0o500)
+        raw, batches = collect_batches(task, files, folder, d, index, seen, pause, end)
+        seal(vault/(tag+".batches"), batches)
+        records[tag+".batches"] = batches
         answer_sha = seal(vault/(tag+".json"), raw)
         time_utc = instant()
         check(timestamp(time_utc) > last, "Non-monotone UTC, check clock synchronization")
         entry = dict(index=index, issue_nonce=d["issue_nonce"], prev_sha256=previous, peer_prev=peer_previous,
                      stage_sha=phase_sha, utc=time_utc, declaration_sha=digest(encode(d)),
-                     answer_sha=answer_sha, box=box)
+                     answer_sha=answer_sha, batches_sha=digest(batches), box=box)
+        before(end)
         signed = sign(meta["secret"], entry)
         seal(vault/(tag+".seal"), signed)
         records[tag+".json"] = raw
         records[tag+".seal"] = signed
         send(relay, meta["nonce"]+"-"+tag+".seal", signed)
         print("LOCKED", tag, digest(signed), "waiting for peer", flush=True)
-        incoming = wait_file(relay/(meta["peer"]+"-"+tag+".seal"), pause)
+        incoming = wait_file(relay/(meta["peer"]+"-"+tag+".seal"), pause, end)
         peer = verify(meta["peer_public"], incoming)
         check(peer["index"] == index and peer["issue_nonce"] == meta["peer"]
               and peer["prev_sha256"] == peer_previous and peer["peer_prev"] == previous, "Wrong peer chain")
+        receive_peer(peer, last)
         previous, peer_previous = digest(signed), digest(incoming)
         last = max(timestamp(peer["utc"]), timestamp(time_utc))
         while datetime.now(timezone.utc) <= last:
+            before(end)
             pause(1)
+        before(end)
         key = Fernet(key.encode()).decrypt(peer["box"].encode()).decode()
     check(key == "finished", "Missing terminal seal")
     for name, blob in records.items():
@@ -199,4 +263,14 @@ if __name__ == "__main__":
     for name in ("work", "relay", "declaration"):
         ap.add_argument(name, type=Path)
     args = ap.parse_args()
-    run(Path(__file__).resolve().parent, args.work, args.relay, args.declaration)
+    def terminate(signum, frame):
+        raise SystemExit(128+signum)
+    signal.signal(signal.SIGTERM, terminate)
+    occupied = args.work.exists()
+    try:
+        run(Path(__file__).resolve().parent, args.work, args.relay, args.declaration)
+    except BaseException as exc:
+        if not occupied and args.work.is_dir() and not isinstance(exc, FileExistsError):
+            seal(args.work/"failure.json", encode(dict(utc=instant(), reason=type(exc).__name__,
+                                                       code=getattr(exc, "code", 1))))
+        raise

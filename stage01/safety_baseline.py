@@ -16,6 +16,14 @@ def run(args):
     manifest = root/"A_safety.jsonl"
     audit(manifest, root/"source.lock.json")
     require(sha256(args.step0/"checkpoint.json") == STEP0, "Not the approved zero-step model")
+    evaluate(args, cases, root, "base", 0, args.step0, STEP0)
+
+
+def evaluate(args, cases, folder, arm, step, checkpoint, digest):
+    """Shared R18 decoder for the common initial model and the two paused arms."""
+    root, approval = args.root, args.approval_sha
+    manifest = root/"A_safety.jsonl"
+    name = "baseline" if arm == "base" else arm
     sys.modules.setdefault("bitsandbytes", None)
     import torch
     from proposed_modules.backbone_simulsense import WhisperQwenSTModel
@@ -28,14 +36,15 @@ def run(args):
 
     device = set_local_device(0)
     require(device.type == "npu" and torch.npu.device_count() == 1, "Expected one NPU")
-    publish(root/"baseline.started", dict(approval=approval, checkpoint=STEP0))
+    publish(folder/f"{name}.started", dict(approval=approval, checkpoint=digest))
     torch.manual_seed(20261211)
     model = WhisperQwenSTModel.from_simulsense_dir(
         **PROTOCOL, device=device, whisper_path=str(args.whisper), qwen_path=str(args.qwen),
-        simulsense_dir=str(args.simulsense), joint_sft_checkpoint=str(args.step0))
+        simulsense_dir=str(args.simulsense), joint_sft_checkpoint=str(checkpoint))
     model.eval().requires_grad_(False)
-    check_initial(model)
-    path = root/"baseline.turns"
+    if arm == "base":
+        check_initial(model)
+    path = folder/f"{name}.turns"
     evidence = {}
     with torch.inference_mode(), path.open("x", encoding="utf-8", buffering=1) as stream:
         for case, r in zip(cases, map(json.loads, manifest.read_bytes().splitlines()), strict=True):
@@ -50,12 +59,14 @@ def run(args):
             evidence[case] = dict(natural_end=True, body=[bool(t["accepted_text"].strip()) for t in turns],
                                   cap=[exhausted(t, i == last) for i, t in enumerate(turns)])
     path.chmod(0o400)
-    check_initial(model)
-    report = dict(arm="base", step=0, manifest=MANIFEST, approval=approval, checkpoint=STEP0,
+    if arm == "base":
+        check_initial(model)
+    report = dict(arm=arm, step=step, manifest=MANIFEST, approval=approval, checkpoint=digest,
                   policy=POLICY, cases=evidence, trajectory_sha=sha256(path))
     check_turns(root, path, report)
     require(source_cases(root, approval) == cases, "Source review changed")
-    print("UNSCORED", publish(root/"baseline.unscored.json", report))
+    require(sha256(checkpoint/"checkpoint.json") == digest, "Checkpoint changed during evaluation")
+    print("UNSCORED", publish(folder/f"{name}.unscored.json", report))
 
 
 if __name__ == "__main__":
