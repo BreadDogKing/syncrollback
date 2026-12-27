@@ -1,5 +1,7 @@
 # SyncRollback 评审资料包
 
+Stage 1 新声学实验默认使用[自适应声学回看](ADAPTIVE_ACOUSTIC.md)。请先核对冻结 C2 和两份树模型的散列。
+
 **Start here:** [Review guide and results / 评审入口和结果](REVIEW_GUIDE.md). This snapshot includes implementation, reproduction entry points, and aggregate results. It does not include a completed matched-budget comparison; exploratory results do not establish a gain from selective tail re-listening.
 
 下面四项是方法设计和代码覆盖的反例，不是正式数据集上的效果结论：
@@ -38,7 +40,9 @@ bash scripts/02_run_stage0_probe_and_heads.sh
 # 4. 门禁通过后再执行 Stage 1：四路使用同语向的探针、对齐头和外部截断规则。
 #    repeated_input / fixed_holdback 以同语向 selective_retain 的实际重递交量为目标，
 #    运行后仍需核对实际预算，再解释 OmniSTEval + XCOMET 对比结果。
-bash scripts/03_run_stage1_compare.sh
+# 新实验需另备冻结 C2 及推理树，Stage 0 新训练的 probe.pt 用于旧协议。
+PROBE_CKPT="$C2" ACOUSTIC_MODEL_DIR="$TREES" bash scripts/03_run_stage1_compare.sh
+# 复现原四臂实验时使用 ACOUSTIC_MODE=legacy bash scripts/03_run_stage1_compare.sh
 ```
 
 ### 核心新增目录与文件

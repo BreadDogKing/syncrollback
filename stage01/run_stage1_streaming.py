@@ -1,4 +1,4 @@
-"""Stage 1 Unified Streaming Runner for four matched-control policies.
+"""Stage 1 streaming runner for four matched controls and independent C2 experiments.
 
 Executes strictly controlled streaming SimulST inference on identical audio arrival
 timestamps, model weights, decoding parameters, and truncation switch:
@@ -10,6 +10,10 @@ timestamps, model weights, decoding parameters, and truncation switch:
      into KV before re-submitting it on the next turn.
   4. `selective_retain`: SyncRollback v4.1 (3-channel `WordCompletenessProbe` + `FastDOAObserver`
      + `plan_coordinated_commit_and_retention` + optional asymmetric Raw-KV pruning).
+
+Independent policies use the adaptive detector without text truncation.
+`probe_only` holds back at commit, `pre_decode_c2` also withholds from the draft,
+and `repeated_input_c2` commits all audio before carrying its tail forward.
 
 Outputs inside `--output-dir`:
   - `instances.omnisteval.jsonl`: Standard `OmniSTEval` long-form / utterance prediction log
@@ -24,6 +28,8 @@ Outputs inside `--output-dir`:
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
+from hashlib import sha256
 import json
 import logging
 import sys
@@ -38,6 +44,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from proposed_modules.adaptive_acoustic import (
+    AcousticDetector, C2_SHA256, PRESETS, tail_probabilities,
+)
 from proposed_modules.backbone_simulsense import WhisperQwenSTModel  # noqa: E402
 from proposed_modules.device_compat import (  # noqa: E402
     peak_memory_gb,
@@ -60,6 +69,32 @@ from stage01.stage1_sharding import partition_records, summarize_stage1_run  # n
 from stage01.train_probe import load_wav_segment  # noqa: E402
 
 logger = logging.getLogger(__name__)
+
+
+INDEPENDENT_POLICIES = {"probe_only", "pre_decode_c2", "repeated_input_c2"}
+ADAPTIVE_POLICIES = INDEPENDENT_POLICIES | {"selective_retain"}
+
+
+def configure_acoustics(args) -> Optional[AcousticDetector]:
+    """Load the frozen acoustic pair once. Controls only share the text boundary rule."""
+    mode = args.acoustic_mode or ("balanced" if args.policy in ADAPTIVE_POLICIES else "legacy")
+    if args.chunk_ms is None:
+        args.chunk_ms = 1000 if mode == "legacy" else 960
+    if mode == "legacy":
+        if args.acoustic_model_dir or args.policy in INDEPENDENT_POLICIES:
+            raise ValueError("Independent C2 policies and tree weights require an adaptive preset")
+        return None
+    if args.policy not in ADAPTIVE_POLICIES and args.disable_external_truncation:
+        raise ValueError("Fixed controls without text truncation do not use adaptive acoustics")
+    if (args.chunk_ms, args.max_retain_frames) != (960, 35):
+        raise ValueError("Adaptive acoustics require 960 ms and a 35-frame cap")
+    if not args.probe_ckpt:
+        args.probe_ckpt = str(REPO_ROOT / "runs/en_zh_960ms_3track_20261214_r1/train_r1/npu_run/C2.pt")
+    if sha256(Path(args.probe_ckpt).read_bytes()).hexdigest() != C2_SHA256:
+        raise ValueError("Adaptive acoustics require the frozen C2 checkpoint")
+    default_dir = ("runs/acoustic_runner_20261227_r1/trees" if np.lib.NumpyVersion(np.__version__) < "2.0.0"
+                   else "runs/acoustic_onset_adaptive_20261227_r1")
+    return AcousticDetector(Path(args.acoustic_model_dir or REPO_ROOT / default_dir), mode)
 
 
 def load_probe_checkpoint(ckpt_path: str | Path, device: torch.device) -> WordCompletenessProbe:
@@ -112,18 +147,32 @@ def stream_single_utterance(
     chunk_ms: int = 1000,
     max_new_tokens: int = 48,
     probe: Optional[WordCompletenessProbe] = None,
+    acoustic_detector: Optional[AcousticDetector] = None,
     observer: Optional[FastDOAObserver] = None,
     fixed_mean_frames: float = 15.0,
     max_retain_frames: int = 35,
     enable_external_tail_truncation: bool = True,
     max_kv_len: Optional[int] = None,
     clause_flush_silence_frames: int = 30,
+    natural_end: bool = True,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
     """Run one full streaming utterance/talk and return `(omnisteval_instance, turn_audit_rows)`."""
     sr = model.sample_rate
     spf = model.samples_per_frame  # 320 samples = 20 ms
     chunk_samples = max(spf, int(round(sr * (chunk_ms / 1000.0))))
     total_samples = len(wav)
+    independent = policy in INDEPENDENT_POLICIES
+    if type(natural_end) is not bool:
+        raise ValueError("Expected a boolean natural_end")
+    if independent:
+        if acoustic_detector is None or observer is not None:
+            raise ValueError("Independent C2 policies require an adaptive detector and no observer")
+        enable_external_tail_truncation = False
+    if acoustic_detector is not None:
+        if probe is None or (sr, chunk_ms, spf, max_retain_frames) != (16000, 960, 320, 35):
+            raise ValueError("Adaptive mode requires C2, 16 kHz, 960 ms, 20 ms frames and cap 35")
+        if not enable_external_tail_truncation and policy not in ADAPTIVE_POLICIES:
+            raise ValueError("Control does not use an acoustic decision")
 
     if policy == "selective_retain" and (probe is None or observer is None):
         raise ValueError("`selective_retain` requires both a probe and an attention observer.")
@@ -155,6 +204,7 @@ def stream_single_utterance(
     while cursor < total_samples or (turn_idx == 0 and total_samples == 0):
         next_cursor = min(total_samples, cursor + chunk_samples)
         is_final_turn = next_cursor >= total_samples
+        speech_ended = is_final_turn and natural_end
         new_samples = next_cursor - cursor
 
         # Exact LLM input span for this turn: `[cursor - carried_samples, next_cursor)`
@@ -174,26 +224,47 @@ def stream_single_utterance(
 
         # Run one shared acoustic boundary analysis for truncation and policy diagnostics.
         boundary_info = None
-        if probe is not None and S > 0:
-            p_b, p_u, p_a = probe.predict_probs(raw_whisper_states)
-            boundary_info = extract_tail_boundary_candidates(
-                p_b[0].cpu(),
-                p_u[0].cpu(),
-                p_a[0].cpu(),
-            )
+        adaptive_audit = {}
+        requested = 0
+        if probe is not None and S > 0 and not (acoustic_detector is not None and is_final_turn):
+            channels = tuple(x.detach().float().cpu() for x in probe.predict_probs(raw_whisper_states))
+            boundary_info = extract_tail_boundary_candidates(*(x[0] for x in channels))
+        coordination_info = boundary_info
+        if acoustic_detector is not None:
+            receipt = getattr(model, "last_speech_slice", None)
+            if receipt is not None:
+                raw_start = receipt["encoder_start_sample"] + receipt["raw_start_frame"] * spf
+                if raw_start != cursor - carried_samples or receipt["raw_end_frame"] - receipt["raw_start_frame"] != S:
+                    raise ValueError("Adaptive source interval drift")
+            if S < actual_resubmitted_old_frames or raw_whisper_states.shape[1] != S:
+                raise ValueError("Adaptive carry or encoder length mismatch")
+            if not is_final_turn:
+                if boundary_info is None or S != 48 + actual_resubmitted_old_frames or channels[0].shape != (1, S):
+                    raise ValueError("Invalid non-final C2 slice")
+                requested = int(acoustic_detector.predict(tail_probabilities(channels, [S]))[0])
+                if not 0 <= requested <= max_retain_frames:
+                    raise ValueError("Invalid adaptive frame count")
+                coordination_info = replace(boundary_info, cut_in_unfinished_word=requested > 0,
+                                            ended_at_word_boundary=requested == 0, unfinished_tail_frames=requested)
+            adaptive_audit = dict(acoustic_mode=acoustic_detector.mode, adaptive_active=requested > 0,
+                                  adaptive_requested_frames=requested, a_frames=requested,
+                                  c2_has_candidate=bool(boundary_info and boundary_info.candidates))
 
+        draft_embeds = adapted_embeds[:, :S - requested] if policy == "pre_decode_c2" else adapted_embeds
         draft_out = model.draft_turn(
             state=state,
-            adapted_speech_embeds=adapted_embeds,
+            adapted_speech_embeds=draft_embeds,
             observer=observer if policy == "selective_retain" or enable_external_tail_truncation else None,
             max_new_tokens=max_new_tokens,
-            is_final_turn=is_final_turn,
+            is_final_turn=speech_ended,
         )
+        if acoustic_detector is not None and draft_out.num_audio_frames_in_turn != draft_embeds.shape[1]:
+            raise ValueError("Unexpected draft frame count")
 
         # Policy decision: how many draft tokens to commit & how many tail frames to retain
         boundary_decision = None
         has_attention_evidence = draft_out.draft_to_audio_attn is not None
-        if not is_final_turn and boundary_info is not None:
+        if not independent and not is_final_turn and boundary_info is not None:
             if enable_external_tail_truncation and not has_attention_evidence:
                 raise RuntimeError("Shared external tail truncation requires draft-to-audio attention.")
             attn_mat = (
@@ -205,7 +276,7 @@ def stream_single_utterance(
                 draft_token_ids=draft_out.draft_token_ids,
                 draft_token_probs=draft_out.draft_token_probs,
                 draft_to_audio_attn=attn_mat,
-                boundary_info=boundary_info,
+                boundary_info=coordination_info,
                 allow_external_draft_truncation=enable_external_tail_truncation,
                 stop_reason=draft_out.stop_reason,
                 max_retain_audio_frames=max_retain_frames,
@@ -229,6 +300,12 @@ def stream_single_utterance(
             )
             pre_tail_safe_eos = False
             consumed_frontier = S
+        elif independent:
+            planned_retain_frames = requested
+            accepted_ids = draft_out.draft_token_ids
+            external_rule_truncated = clause_pause_flushed = False
+            immediate_eos_wait = draft_out.stop_reason.value == "eos" and not accepted_ids
+            consumed_frontier = S - planned_retain_frames
         elif policy == "no_retain":
             accepted_count = (
                 boundary_decision.accepted_token_count
@@ -291,7 +368,7 @@ def stream_single_utterance(
             raise ValueError(f"Unknown policy: {policy}")
 
         keep_audio_frames = (
-            S if policy == "repeated_input" else max(0, S - planned_retain_frames)
+            S if policy in {"repeated_input", "repeated_input_c2"} else max(0, S - planned_retain_frames)
         )
         model.commit_turn(
             state=state,
@@ -299,7 +376,7 @@ def stream_single_utterance(
             accepted_token_ids=accepted_ids,
             keep_audio_frames=keep_audio_frames,
             max_kv_len=max_kv_len,
-            **({"is_final_turn": is_final_turn} if getattr(model, "explicit_end_of_speech", False) else {}),
+            **({"is_final_turn": speech_ended} if getattr(model, "explicit_end_of_speech", False) else {}),
         )
 
         synchronize_device(model.device)
@@ -332,7 +409,11 @@ def stream_single_utterance(
                 "policy": policy,
                 "turn_idx": turn_idx,
                 "is_final_turn": is_final_turn,
-                "end_of_speech_prompt": is_final_turn and getattr(model, "explicit_end_of_speech", False),
+                "R_frames": int(planned_retain_frames),
+                "end_sample": next_cursor,
+                "llm_draft_frames": int(draft_embeds.shape[1]),
+                **adaptive_audit,
+                "end_of_speech_prompt": speech_ended and getattr(model, "explicit_end_of_speech", False),
                 "chunk_start_ms": 1000.0 * (cursor / float(sr)),
                 "chunk_end_ms": chunk_end_ms,
                 "num_audio_frames_in_turn": S,
@@ -386,6 +467,7 @@ def run_stage1_dataset(
     chunk_ms: int = 1000,
     max_new_tokens: int = 48,
     probe: Optional[WordCompletenessProbe] = None,
+    acoustic_detector: Optional[AcousticDetector] = None,
     observer: Optional[FastDOAObserver] = None,
     fixed_mean_frames: float = 15.0,
     max_retain_frames: int = 35,
@@ -417,7 +499,8 @@ def run_stage1_dataset(
             policy=policy,
             chunk_ms=chunk_ms,
             max_new_tokens=max_new_tokens,
-            probe=probe,
+            probe=probe, acoustic_detector=acoustic_detector,
+            natural_end=rec.get("natural_end", True),
             observer=observer,
             fixed_mean_frames=fixed_mean_frames,
             max_retain_frames=max_retain_frames,
@@ -444,6 +527,10 @@ def run_stage1_dataset(
         whisper_left_context_ms=getattr(model, "whisper_left_context_ms", -1),
         whisper_do_normalize=getattr(model, "whisper_do_normalize", False),
     )
+    if acoustic_detector is not None:
+        summary["acoustic_mode"] = acoustic_detector.mode
+        summary["acoustic_parameters"] = PRESETS[acoustic_detector.mode]
+        summary["acoustic_tree_sha256"] = acoustic_detector.digests
     (output_dir / "run_summary.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
     )
@@ -462,11 +549,14 @@ def main() -> None:
     parser.add_argument(
         "--policy",
         required=True,
-        choices=["no_retain", "repeated_input", "fixed_holdback", "selective_retain"],
+        choices=["no_retain", "repeated_input", "fixed_holdback", "selective_retain", *sorted(INDEPENDENT_POLICIES)],
     )
     parser.add_argument("--probe-ckpt", default="")
     parser.add_argument("--heads-json", default="")
-    parser.add_argument("--chunk-ms", type=int, default=1000)
+    parser.add_argument("--acoustic-mode", choices=["legacy", *PRESETS],
+                        help="New acoustic arms default to balanced. Use legacy for historical reproduction.")
+    parser.add_argument("--acoustic-model-dir", type=Path)
+    parser.add_argument("--chunk-ms", type=int)
     parser.add_argument("--max-new-tokens", type=int, default=48)
     parser.add_argument("--fixed-mean-frames", type=float, default=15.0)
     parser.add_argument(
@@ -490,9 +580,22 @@ def main() -> None:
     )
     parser.add_argument("--device", default="auto")
     parser.add_argument("--whisper-padding-mask", action="store_true")
-    parser.add_argument("--whisper-left-context-ms", type=int, default=-1)
-    parser.add_argument("--whisper-do-normalize", action="store_true")
+    parser.add_argument("--whisper-left-context-ms", type=int)
+    parser.add_argument("--whisper-do-normalize", action=argparse.BooleanOptionalAction, default=None)
     args = parser.parse_args()
+    if args.policy in INDEPENDENT_POLICIES:
+        args.disable_external_truncation = True
+        if args.heads_json:
+            parser.error("Independent C2 policies do not use attention heads")
+    try:
+        acoustic_detector = configure_acoustics(args)
+    except (ValueError, OSError, ImportError) as exc:
+        parser.error(str(exc))
+
+    if args.whisper_left_context_ms is None:
+        args.whisper_left_context_ms = 15000 if acoustic_detector is not None else -1
+    if args.whisper_do_normalize is None:
+        args.whisper_do_normalize = acoustic_detector is not None
 
     if args.joint_sft_checkpoint:
         sys.modules.setdefault("bitsandbytes", None)
@@ -547,7 +650,7 @@ def main() -> None:
         policy=args.policy,
         chunk_ms=args.chunk_ms,
         max_new_tokens=args.max_new_tokens,
-        probe=probe,
+        probe=probe, acoustic_detector=acoustic_detector,
         observer=observer,
         fixed_mean_frames=fixed_mean,
         max_retain_frames=args.max_retain_frames,
@@ -555,6 +658,8 @@ def main() -> None:
         max_kv_len=args.max_kv_len if args.max_kv_len > 0 else None,
         streaming_prompt_mode=args.streaming_prompt_mode,
     )
+    if acoustic_detector is not None:
+        summary["c2_sha256"] = C2_SHA256
     summary["shard_idx"] = args.shard_idx
     summary["num_shards"] = args.num_shards
     summary["multiturn_adapter_dir"] = args.multiturn_adapter_dir or None

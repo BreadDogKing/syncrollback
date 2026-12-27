@@ -320,3 +320,42 @@ if __name__ == "__main__":
     test_budget_carryover_and_anti_starvation_guard()
     test_asymmetric_eos_keeps_synonym_positive_gradients_and_spares_post_error_eos()
     print("ALL v4.1 FINAL TEST SUITES PASSED!")
+
+
+def test_adaptive_suffix_uses_each_valid_length():
+    import numpy as np
+    import pytest
+    from proposed_modules.adaptive_acoustic import tail_probabilities
+
+    x = torch.arange(83).float().expand(2, -1) / 100
+    tail = tail_probabilities((x, x + .01, x + .02), [48, 83])
+    assert tail.shape == (2, 3, 40)
+    np.testing.assert_allclose(tail[:, 0, 0], [.08, .43])
+    np.testing.assert_allclose(tail[:, 2, -1], [.49, .84])
+    with pytest.raises(ValueError):
+        tail_probabilities((x, x, x), [47, 83])
+
+
+def test_adaptive_gate_and_late_cost(tmp_path):
+    import numpy as np
+    import pytest
+    from types import SimpleNamespace
+    from proposed_modules.adaptive_acoustic import AcousticDetector, choose_frames
+
+    detector = AcousticDetector.__new__(AcousticDetector)
+    detector.mode = "balanced"
+    detector.gate = SimpleNamespace(predict_proba=lambda x: np.array([[.2, .8], [.95, .05]]))
+    detector.position = SimpleNamespace(predict_proba=lambda x: np.column_stack((
+        np.zeros(len(x)), np.arange(len(x)) == 34)))
+    p = np.zeros((2, 3, 40), dtype=np.float32)
+    p[:, 1, -1] = [.3, .8]
+    assert detector.predict(p).tolist() == [35, 0]
+    post = np.zeros((1, 35))
+    post[0, 1:11], post[0, 11:] = .85, 1
+    assert choose_frames(post, 0)[0] == 2 and choose_frames(post, 80)[0] == 12
+    with pytest.raises(ValueError):
+        detector.predict(p * np.nan)
+    for name in ("hist.joblib", "position.joblib"):
+        (tmp_path / name).write_bytes(b"invalid")
+    with pytest.raises(ValueError, match="drift"):
+        AcousticDetector(tmp_path)
