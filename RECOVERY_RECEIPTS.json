@@ -83,8 +83,10 @@
   "model_calls_scope": "Path B ACP only. Local ASR and baseline recorded separately in G2_A_BINDINGS.json.",
   "probe_scope": "Two independent local 8-rank HCCL groups, shared files. 45 s maximum injected delay. No gradient, memory, checkpoint or near-timeout stress coverage.",
   "current_bindings": "G2_A_BINDINGS.json",
-  "bindings_sha256": "7cfe0070afb7f6e39557083b5faf59c1fafe324bfdcb438d014f976981af5a3a",
+  "bindings_sha256": "31c909d09dda784e2e58e489f691968827c5cd9b87a1535ade7f985491aab9ea",
   "approval_sha256": "231b9fe1d0cd51c77af6e69af153711476994ebd6151956cb143d83b89bff1be",
   "baseline_sha256": "c348222f9edbcb736806f70add01ba184f900f3c76246a7598633bc223e28104",
-  "baseline_warning": "Pinned image emitted torchvision extension and peft existing-adapter warnings during the completed single-card baseline. These are disclosed in G2_A_BINDINGS.json and are not a training pass."
+  "baseline_warning": "Pinned image emitted torchvision extension and peft existing-adapter warnings during the completed single-card baseline. These are disclosed in G2_A_BINDINGS.json and are not a training pass.",
+  "probe_evidence_index_sha256": "700af9a419e45e82418af19a5bff620f9a0513a9cc6b5b979ae94550a59427f8",
+  "probe_archive_sha256": "0d63aacd6d198ea57d4e2c93ed9d6920a509260d0c4f8ed5a4dc0a052baff990"
 }
