@@ -15,27 +15,47 @@ if [[ "$mode" == probe ]]; then
     printf '%s\n' "$sha" > "$root/PROBE_ONLY"
 else
     [[ ! -e "$root/PROBE_ONLY" && -f "$root/launch.json" ]]
-    python3 - "$root" "$sha" <<'PY'
-from pathlib import Path
-import hashlib, json, sys
-root, expected = Path(sys.argv[1]), sys.argv[2]
-raw = (root/'launch.json').read_bytes()
-d = json.loads(raw)
-if hashlib.sha256(raw).hexdigest()!=expected or d['decision']!='ALLOW_G2_A':
-    raise ValueError('No matching written launch')
-for key in ('baseline', 'approval'):
-    if hashlib.sha256((root/(key+'.json')).read_bytes()).hexdigest()!=d[key]:
-        raise ValueError('Approval or baseline drift')
-PY
+    [[ ! -e "$root/ABORT" && ! -e "$root/fixed0" && ! -e "$root/fixed18" ]]
+    [[ -z "$(git -C "$repo" status --porcelain)" ]]
 fi
 mkdir "$root/submission"
 cp "$config" "$root/submission/env.sh"
+git -C "$repo" rev-parse HEAD > "$root/submission/HEAD"
+if [[ "$mode" == train ]]; then
+    (cd "$repo" && python3 -B - "$root" "$sha" <<'PY'
+from pathlib import Path
+import sys
+from scripts.paired_job import training_launch
+from stage01.paired_safety import PairedGate
+root = Path(sys.argv[1])
+training_launch(root, sys.argv[2])
+PairedGate(root, sys.argv[2], "fixed0", root/"fixed0", 0)
+PY
+    )
+fi
 set -a
 source "$root/submission/env.sh"
 set +a
-git -C "$repo" rev-parse HEAD > "$root/submission/HEAD"
 sha256sum "$root/submission/"{env.sh,HEAD} "$repo/scripts/"{submit_paired.sh,run_paired_node.sh,paired_job.py,probe_ids.json} \
     "$repo/stage01/"{paired_runtime,paired_common,paired_probe,paired_safety,train_sft_v2}.py > "$root/submission/inputs.sha256"
+if [[ "$mode" == train && "${PAIRED_BACKEND:-}" == vc ]]; then
+    python3 -B "$repo/scripts/paired_job.py" train "$root" "$sha" --check-only
+    git -C "$repo" ls-files -z -- stage01 proposed_modules third_party/OmniSTEval |
+        while IFS= read -r -d '' path; do printf '%s\0' "$repo/$path"; done |
+        xargs -0 sha256sum >> "$root/submission/inputs.sha256"
+    name="sr-g2a-${sha:0:16}"
+    vc list --show-all > "$root/submission/queue.log"
+    if grep -Fq "$name" "$root/submission/queue.log"; then exit 1; fi
+    printf -v cmd 'exec bash %q train %q auto %q' "$repo/scripts/run_paired_node.sh" "$root" "$sha"
+    submit=(vc submit -p "${PARTITION:?}" -i "${IMAGE:?}" -j "$name"
+            -n 2 -mt 2 -g 8 -c 160 -m 960g --nopassenv --cmd "$cmd")
+    printf '%q ' "${submit[@]}" > "$root/submission/command.txt"
+    "${submit[@]}" | tee "$root/submission/submit.log"
+    grep -Eo 'job-[0-9]+-[[:alnum:]]+' "$root/submission/submit.log" | sort -u > "$root/submission/job_id.txt"
+    [[ "$(wc -l < "$root/submission/job_id.txt")" == 1 ]]
+    vc info -j "$(cat "$root/submission/job_id.txt")" > "$root/submission/admission.log"
+    exit 0
+fi
 python3 -B "$repo/scripts/paired_job.py" "$mode" "$root" "$sha" > "$root/submission/job.json"
 kubectl create --dry-run=server -f "$root/submission/job.json" -o json > "$root/submission/admission.json"
 python3 -B - "$root/submission" <<'PYTHON'

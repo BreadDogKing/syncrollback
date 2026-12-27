@@ -1,0 +1,379 @@
+{
+  "snapshot": "84a53e6129ffefe15d8d6f6d8557bb50126016fd",
+  "selected_jobs": 5,
+  "attempts_at_snapshot": 7,
+  "earlier_startup_attempts": 10,
+  "selected_wall_seconds": 7456,
+  "accounting": "vc list status and vc info EndTime minus StartTime, whole seconds, excluding queue. Null denotes unavailable. vc describe supplies only retained master statuses. exit_codes_by_rank uses *.exit only. Recovery timing includes the completion exchange through the last resumed *.probe, not isolated HCCL latency. Cross-host offsets assume aligned clocks.",
+  "manifest_format": "SHA256, two spaces, relative name, LF in sorted order for *.probe, *.exit, *.probe_done, *.node/worker.log, injection.json, ABORT when present.",
+  "scenarios": [
+    {
+      "scenario": "none",
+      "PROBE_ID": "fc03658b34d63f9344816e70a7c5ac50b2a10c32f45953d435268c60767c7cf2",
+      "scheduler_terminal": "Completed",
+      "wall_seconds": 7017,
+      "job_exit_code": null,
+      "master_container_exit_code": null,
+      "worker_container_exit_code": null,
+      "receipt_manifest_sha256": "dd7fbbc112a7b2f479c0e52d822ec1476d309483fabb13081d85c40440c8ed90",
+      "arms": {
+        "fixed0": {
+          "probe_ranks": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "polls_per_observed_rank": 461,
+          "exit_codes_by_rank": {
+            "fixed0.0": 0,
+            "fixed0.1": 0,
+            "fixed0.2": 0,
+            "fixed0.3": 0,
+            "fixed0.4": 0,
+            "fixed0.5": 0,
+            "fixed0.6": 0,
+            "fixed0.7": 0
+          },
+          "resumed": 8,
+          "last_poll_elapsed_seconds_range": [
+            6911.954,
+            6911.957
+          ],
+          "start_to_probe_seconds_range": [
+            6983.355,
+            6983.479
+          ]
+        },
+        "fixed18": {
+          "probe_ranks": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "polls_per_observed_rank": 461,
+          "exit_codes_by_rank": {
+            "fixed18.0": 0,
+            "fixed18.1": 0,
+            "fixed18.2": 0,
+            "fixed18.3": 0,
+            "fixed18.4": 0,
+            "fixed18.5": 0,
+            "fixed18.6": 0,
+            "fixed18.7": 0
+          },
+          "resumed": 8,
+          "last_poll_elapsed_seconds_range": [
+            6912.939,
+            6912.94
+          ],
+          "start_to_probe_seconds_range": [
+            6969.923,
+            6970.099
+          ]
+        }
+      }
+    },
+    {
+      "scenario": "slow",
+      "PROBE_ID": "e877da36769d0b2aae8fd14d205f1cdfea696a490cd5739a3990b08ab98eef37",
+      "scheduler_terminal": "Completed",
+      "wall_seconds": 140,
+      "job_exit_code": null,
+      "master_container_exit_code": null,
+      "worker_container_exit_code": null,
+      "receipt_manifest_sha256": "528b1c8c56b0053fe569b010c5f303641f8ef7fcc6606186d6bff3cc9d5e3c87",
+      "arms": {
+        "fixed0": {
+          "probe_ranks": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "polls_per_observed_rank": 3,
+          "exit_codes_by_rank": {
+            "fixed0.0": 0,
+            "fixed0.1": 0,
+            "fixed0.2": 0,
+            "fixed0.3": 0,
+            "fixed0.4": 0,
+            "fixed0.5": 0,
+            "fixed0.6": 0,
+            "fixed0.7": 0
+          },
+          "resumed": 8,
+          "last_poll_elapsed_seconds_range": [
+            30.057,
+            30.057
+          ],
+          "start_to_probe_seconds_range": [
+            106.663,
+            106.862
+          ],
+          "injection_to_last_probe_seconds": 45.245,
+          "delay_end_to_last_resumed_probe_seconds": 0.177
+        },
+        "fixed18": {
+          "probe_ranks": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "polls_per_observed_rank": 3,
+          "exit_codes_by_rank": {
+            "fixed18.0": 0,
+            "fixed18.1": 0,
+            "fixed18.2": 0,
+            "fixed18.3": 0,
+            "fixed18.4": 0,
+            "fixed18.5": 0,
+            "fixed18.6": 0,
+            "fixed18.7": 0
+          },
+          "resumed": 8,
+          "last_poll_elapsed_seconds_range": [
+            30.057,
+            30.058
+          ],
+          "start_to_probe_seconds_range": [
+            106.562,
+            106.738
+          ],
+          "injection_to_last_probe_seconds": 46.114,
+          "delay_end_to_last_resumed_probe_seconds": 1.046
+        }
+      },
+      "injection_to_vc_end_seconds": 60.308,
+      "configured_delay_seconds": 45,
+      "delay_elapsed_seconds": 45.068
+    },
+    {
+      "scenario": "rank",
+      "PROBE_ID": "4b0feebfc441ef6ffe0581851310807991dd4db54b9416c89555b870bfd4563a",
+      "scheduler_terminal": "Terminated",
+      "wall_seconds": 91,
+      "job_exit_code": null,
+      "master_container_exit_code": 1,
+      "worker_container_exit_code": null,
+      "receipt_manifest_sha256": "e33f250210dcb41b841ce340c392b3f89da8c82650692234e57be10d17ae3a2a",
+      "arms": {
+        "fixed0": {
+          "probe_ranks": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "polls_per_observed_rank": 3,
+          "exit_codes_by_rank": {
+            "fixed0.0": 1,
+            "fixed0.1": 1,
+            "fixed0.2": 1,
+            "fixed0.3": 1,
+            "fixed0.4": 1,
+            "fixed0.5": 1,
+            "fixed0.6": 1,
+            "fixed0.7": 1
+          },
+          "resumed": 0,
+          "last_poll_elapsed_seconds_range": [
+            30.062,
+            30.062
+          ],
+          "start_to_probe_seconds_range": [
+            61.064,
+            61.197
+          ],
+          "injection_to_last_probe_seconds": 0.175
+        },
+        "fixed18": {
+          "probe_ranks": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "polls_per_observed_rank": 3,
+          "exit_codes_by_rank": {},
+          "resumed": 0,
+          "last_poll_elapsed_seconds_range": [
+            30.071,
+            30.071
+          ],
+          "start_to_probe_seconds_range": [
+            73.856,
+            74.234
+          ],
+          "injection_to_last_probe_seconds": 12.34
+        }
+      },
+      "injection_to_vc_end_seconds": 11.311
+    },
+    {
+      "scenario": "abort",
+      "PROBE_ID": "3e00bf1fae09d630f4b88436a2780dec947547fd90363bef7b59b5f270ca0bbc",
+      "scheduler_terminal": "Terminated",
+      "wall_seconds": 93,
+      "job_exit_code": null,
+      "master_container_exit_code": 1,
+      "worker_container_exit_code": null,
+      "receipt_manifest_sha256": "a820e3ff64ffde8d049eb8d32f03406aa9b5d53f84a96bfa5cfdcab8646e4521",
+      "arms": {
+        "fixed0": {
+          "probe_ranks": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "polls_per_observed_rank": 3,
+          "exit_codes_by_rank": {
+            "fixed0.0": 1,
+            "fixed0.1": 1,
+            "fixed0.2": 1,
+            "fixed0.3": 1,
+            "fixed0.4": 1,
+            "fixed0.5": 1,
+            "fixed0.6": 1,
+            "fixed0.7": 1
+          },
+          "resumed": 0,
+          "last_poll_elapsed_seconds_range": [
+            30.06,
+            30.061
+          ],
+          "start_to_probe_seconds_range": [
+            61.256,
+            61.531
+          ],
+          "injection_to_last_probe_seconds": 0.187
+        },
+        "fixed18": {
+          "probe_ranks": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "polls_per_observed_rank": 3,
+          "exit_codes_by_rank": {},
+          "resumed": 0,
+          "last_poll_elapsed_seconds_range": [
+            30.06,
+            30.06
+          ],
+          "start_to_probe_seconds_range": [
+            75.185,
+            75.585
+          ],
+          "injection_to_last_probe_seconds": 13.558
+        }
+      },
+      "injection_to_vc_end_seconds": 12.644
+    },
+    {
+      "scenario": "hard_exit",
+      "PROBE_ID": "4d0181f14b9e0d16393dd698d980ffd4bbf1b4ebe1cf127bef57230cf63e7a5f",
+      "scheduler_terminal": "Terminated",
+      "wall_seconds": 115,
+      "job_exit_code": null,
+      "master_container_exit_code": 1,
+      "worker_container_exit_code": null,
+      "receipt_manifest_sha256": "81b853a0b1106a9c450efc2e9bba8b03c4ee00e70baa0ac94ee45c7533e3c4ae",
+      "arms": {
+        "fixed0": {
+          "probe_ranks": [
+            3
+          ],
+          "polls_per_observed_rank": 3,
+          "exit_codes_by_rank": {},
+          "resumed": 0,
+          "last_poll_elapsed_seconds_range": [
+            30.051,
+            30.051
+          ],
+          "start_to_probe_seconds_range": [
+            61.642,
+            61.642
+          ],
+          "injection_to_last_probe_seconds": 0.023,
+          "torchrun_rank3_exit_code": 73,
+          "missing_probe_ranks": [
+            0,
+            1,
+            2,
+            4,
+            5,
+            6,
+            7
+          ],
+          "sibling_SIGTERM_then_SIGKILL_count": 7,
+          "sibling_numeric_exit_codes": null
+        },
+        "fixed18": {
+          "probe_ranks": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "polls_per_observed_rank": 5,
+          "exit_codes_by_rank": {},
+          "resumed": 0,
+          "last_poll_elapsed_seconds_range": [
+            60.1,
+            60.116
+          ],
+          "start_to_probe_seconds_range": [
+            97.796,
+            98.244
+          ],
+          "injection_to_last_probe_seconds": 36.376,
+          "injection_to_SIGTERM_seconds": 35.564,
+          "injection_to_ABORT_seconds": 36.012,
+          "last_process_exit_seconds": null
+        }
+      },
+      "injection_to_vc_end_seconds": 35.011
+    }
+  ]
+}

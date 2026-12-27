@@ -1,9 +1,35 @@
 """Render one Volcano job using the site's approved pod template and explicit probe budget."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import os
 import re
+
+
+def training_launch(root, identifier):
+    """Check the same written authorization at submission and on both nodes."""
+    def pinned(name, expected):
+        raw = (root/name).read_bytes()
+        if hashlib.sha256(raw).hexdigest() != expected:
+            raise ValueError("Launch input drift: " + name)
+        return raw
+
+    item = json.loads(pinned("launch.json", identifier))
+    if (item["decision"] != "ALLOW_G2_A" or not item["reviewer"].strip()
+            or not re.fullmatch("[0-9a-f]{64}", item["run_id"])
+            or item["steps_per_arm"] != 500 or item["monitor_steps"] != [64, 128, 250]
+            or (root/"PROBE_ONLY").exists() or (root/"ABORT").exists()):
+        raise ValueError("Missing authorization or unexpected paired schedule")
+    if (root/"submission/HEAD").read_text().strip() != item["code_commit"]:
+        raise ValueError("Unapproved Git snapshot")
+    pinned("submission/env.sh", item["environment_sha256"])
+    pinned("approval.json", item["approval"])
+    base = json.loads(pinned("baseline.json", item["baseline"]))
+    pinned("baseline.turns", base["trajectory_sha"])
+    if base["approval"] != item["approval"]:
+        raise ValueError("Baseline approval mismatch")
+    return item
 
 
 def approved(mode, identifier, root, catalog, env):
@@ -15,7 +41,7 @@ def approved(mode, identifier, root, catalog, env):
             if env.get(key) != str(item[key]):
                 raise ValueError("Unapproved probe config "+key)
     else:
-        item = json.loads((root/"launch.json").read_bytes())
+        item = training_launch(root, identifier)
         for key in ("CATCHUP_SECONDS", "REVIEW_SECONDS", "JOB_WALL_SECONDS"):
             if type(item.get(key)) is not int or item[key] <= 0 or str(item[key]) != env.get(key):
                 raise ValueError("Unapproved timing "+key)

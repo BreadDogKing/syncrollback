@@ -36,15 +36,32 @@
     "cpu_tests": 44,
     "log_sha256": "c8566a67c903973519ea99c928ed8e014c2860bf50a51934911ae2738be8c992",
     "live_acp": false,
-    "simulated_stdio": true
+    "simulated_stdio": true,
+    "scope": "historical incremental suite"
   },
   "probes": {
     "planned": 5,
     "total_wall_seconds": 15600,
-    "submitted": 0,
-    "hardware_verified": false,
-    "whitelist_sha256": "2b28804b3565366fd5c892d631f352572ebbce679c8b90af4ec7b4645212d9cb"
+    "submitted": 7,
+    "hardware_verified": true,
+    "whitelist_sha256": "2b28804b3565366fd5c892d631f352572ebbce679c8b90af4ec7b4645212d9cb",
+    "selected_jobs": 5,
+    "selected_wall_seconds": 7456,
+    "summary": "NPU_ZERO_UPDATE_PROBE_SUMMARY.json",
+    "summary_sha256": "7e3def8af67144851b564506d160229e3dafa53094e49bb46482d60ae7a491d3",
+    "receipt_type": "*.probe",
+    "historical_startup_attempts": 10,
+    "submitted_scope": "All seven VC submissions at 84a53e6, including two additional attempts. Ten earlier startup attempts excluded. total_wall_seconds is the five-scenario budget."
   },
-  "baseline": false,
-  "training_updates": 0
+  "baseline": true,
+  "training_updates": 0,
+  "pr15_regression": {
+    "passed": 115,
+    "command": "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest tests/test_native_intake.py tests/test_paired_safety.py tests/test_pathb.py tests/test_probe_guards.py tests/test_paired_consensus.py -q",
+    "evidence": "Host CPU. No live ACP. Warmup case also passed separately against the archived snapshot."
+  },
+  "current_bindings": "G2_A_BINDINGS.json",
+  "bindings_sha256": "7cfe0070afb7f6e39557083b5faf59c1fafe324bfdcb438d014f976981af5a3a",
+  "approval_sha256": "231b9fe1d0cd51c77af6e69af153711476994ebd6151956cb143d83b89bff1be",
+  "baseline_sha256": "c348222f9edbcb736806f70add01ba184f900f3c76246a7598633bc223e28104"
 }

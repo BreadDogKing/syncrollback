@@ -13,11 +13,11 @@
       "0e5178b1a417e9b13f942d715b6348e05bb1e90fc7ecf6bbcf2732969bc7f54d"
     ]
   },
-  "actual_valid": null,
+  "actual_valid": 18,
   "actual_returns": 0,
-  "actual_approval": false,
+  "actual_approval": true,
   "model_calls": 0,
-  "npu_jobs": 0,
+  "npu_jobs": 18,
   "updates": 0,
   "drill": [
     {
@@ -77,5 +77,14 @@
     "torch_npu": "2.6.0",
     "libhccl_sha256": "8952d2cdbbe578ae593ce633e8101d6ed9c3ce0519c0b56dfd8b52552d712b98"
   },
-  "actual_two_node_verified": false
+  "actual_two_node_verified": true,
+  "npu_jobs_scope": "17 probe submissions (10 earlier startup, 7 at 84a53e6) and one accepted step_0 baseline. No training jobs.",
+  "probe_summary_sha256": "7e3def8af67144851b564506d160229e3dafa53094e49bb46482d60ae7a491d3",
+  "model_calls_scope": "Path B ACP only. Local ASR and baseline recorded separately in G2_A_BINDINGS.json.",
+  "probe_scope": "Two independent local 8-rank HCCL groups, shared files. 45 s maximum injected delay. No gradient, memory, checkpoint or near-timeout stress coverage.",
+  "current_bindings": "G2_A_BINDINGS.json",
+  "bindings_sha256": "7cfe0070afb7f6e39557083b5faf59c1fafe324bfdcb438d014f976981af5a3a",
+  "approval_sha256": "231b9fe1d0cd51c77af6e69af153711476994ebd6151956cb143d83b89bff1be",
+  "baseline_sha256": "c348222f9edbcb736806f70add01ba184f900f3c76246a7598633bc223e28104",
+  "baseline_warning": "Pinned image emitted torchvision extension and peft existing-adapter warnings during the completed single-card baseline. These are disclosed in G2_A_BINDINGS.json and are not a training pass."
 }

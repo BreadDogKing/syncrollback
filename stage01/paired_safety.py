@@ -8,6 +8,7 @@ import secrets
 import time
 
 from proposed_modules.joint_sft_checkpoint import FILES, sha256
+from stage01 import direct_safety
 from stage01.paired_preflight import CONTROL, STEP0
 from stage01.paired_common import ARMS, require, unique, pin, read, publish, wait_limits
 from stage01.prefix_intake import distinct, validate_declaration
@@ -24,6 +25,8 @@ def source_cases(folder, approval_sha):
     require(sources["manifest"] == MANIFEST and sha256(folder/"A_safety.jsonl") == MANIFEST,
             "Unpinned safety manifest")
     review, _ = read(folder/"approval.json", approval_sha)
+    if review.get("mode") == direct_safety.MODE:
+        return direct_safety.verify(folder, sources, review)
     require(review["source"] == SOURCE and review["blind"] is True and review.get("rule") == RULE, "Source review not bound")
     votes = []
     for i, digest in enumerate(review["listeners"]):
