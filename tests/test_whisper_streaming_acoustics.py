@@ -92,3 +92,18 @@ def test_whisper_mask_hooks_are_removed_when_encoder_fails(monkeypatch):
     with pytest.raises(RuntimeError, match="encoder failure"):
         model.encode_speech_with_raw_states(np.ones(640, dtype=np.float32), 640)
     assert all(not layer._forward_pre_hooks for layer in model.speech_encoder.layers)
+
+
+@pytest.mark.parametrize("previous, carried", [(4, 1), (4, 3), (4, 0)])
+def test_half_frame_tail_preserves_old_interval(previous, carried):
+    model = _model(whisper_left_context_ms=15000)
+    wav = np.ones(previous * 320 + 480, dtype=np.float32)
+    raw, adapted = model.encode_speech_with_raw_states(wav, cur_samples=carried * 320 + 480)
+    assert model.last_speech_slice["raw_start_frame"] == previous - carried
+    assert raw.shape[1] == adapted.shape[1] == carried + 2
+
+
+def test_ultrashort_final_without_history_does_not_replay_previous_frame():
+    model = _model(whisper_left_context_ms=15000)
+    raw, _ = model.encode_speech_with_raw_states(np.ones(1281, dtype=np.float32), cur_samples=1)
+    assert raw.shape[1] == 1 and model.last_speech_slice["raw_start_frame"] == 4

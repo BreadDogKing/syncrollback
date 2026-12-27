@@ -10,8 +10,29 @@ cd "${ROOT_DIR}"
 MODEL_ROOT="${MODEL_ROOT:-${ROOT_DIR}/assets/models}"
 MANIFEST_ROOT="${MANIFEST_ROOT:-${ROOT_DIR}/assets/manifests}"
 CKPT_DIR="${CKPT_DIR:-${ROOT_DIR}/checkpoints}"
-OUT_ROOT="${OUT_ROOT:-${ROOT_DIR}/outputs/stage1}"
-CHUNK_MS="${CHUNK_MS:-1000}"
+ACOUSTIC_MODE="${ACOUSTIC_MODE:-balanced}"
+if [[ "$ACOUSTIC_MODE" == legacy ]]; then
+    OUT_ROOT="${OUT_ROOT:-${ROOT_DIR}/outputs/stage1}"
+    CHUNK_MS="${CHUNK_MS:-1000}"
+    PROBE_CKPT="${PROBE_CKPT:-${CKPT_DIR}/probe.pt}"
+    acoustic_args=(--acoustic-mode legacy)
+else
+    OUT_ROOT="${OUT_ROOT:-${ROOT_DIR}/outputs/stage1_${ACOUSTIC_MODE}}"
+    CHUNK_MS="${CHUNK_MS:-960}"
+    if [[ -d /usr/local/Ascend && -d "${ROOT_DIR}/runs/acoustic_runner_20261227_r1/overlay" ]]; then
+        ACOUSTIC_PYTHON="${ACOUSTIC_PYTHON:-${ROOT_DIR}/runs/acoustic_runner_20261227_r1/overlay}"
+    fi
+    if [[ -n "${ACOUSTIC_PYTHON:-}" ]]; then
+        export PYTHONPATH="$ACOUSTIC_PYTHON${PYTHONPATH:+:$PYTHONPATH}"
+    fi
+    export OMP_NUM_THREADS="${ACOUSTIC_THREADS:-1}" OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+    PROBE_CKPT="${PROBE_CKPT:-${ROOT_DIR}/runs/en_zh_960ms_3track_20261214_r1/train_r1/npu_run/C2.pt}"
+    acoustic_args=(--acoustic-mode "$ACOUSTIC_MODE")
+    if [[ -n "${ACOUSTIC_MODEL_DIR:-}" ]]; then
+        acoustic_args+=(--acoustic-model-dir "$ACOUSTIC_MODEL_DIR")
+    fi
+    [[ "$CHUNK_MS" == 960 && -f "$PROBE_CKPT" ]] || { echo "Expected 960 ms and frozen C2" >&2; exit 1; }
+fi
 COMET_MODEL="${COMET_MODEL:-Unbabel/XCOMET-XL}"
 
 WHISPER_PATH="${WHISPER_PATH:-${MODEL_ROOT}/whisper-large-v3}"
@@ -40,8 +61,8 @@ python3 stage01/run_stage1_streaming.py \
     --qwen-path "${QWEN_PATH}" \
     --simulsense-dir "${SIMULSENSE_ZH}" \
     --tgt-lang zh \
-    --policy selective_retain \
-    --probe-ckpt "${CKPT_DIR}/probe.pt" \
+    --policy selective_retain "${acoustic_args[@]}" \
+    --probe-ckpt "$PROBE_CKPT" \
     --heads-json "${CKPT_DIR}/top8_heads_zh.json" \
     --chunk-ms "${CHUNK_MS}" \
     --device 0 &
@@ -54,8 +75,8 @@ python3 stage01/run_stage1_streaming.py \
     --qwen-path "${QWEN_PATH}" \
     --simulsense-dir "${SIMULSENSE_ZH}" \
     --tgt-lang zh \
-    --policy no_retain \
-    --probe-ckpt "${CKPT_DIR}/probe.pt" \
+    --policy no_retain "${acoustic_args[@]}" \
+    --probe-ckpt "$PROBE_CKPT" \
     --heads-json "${CKPT_DIR}/top8_heads_zh.json" \
     --chunk-ms "${CHUNK_MS}" \
     --device 1 &
@@ -68,8 +89,8 @@ python3 stage01/run_stage1_streaming.py \
     --qwen-path "${QWEN_PATH}" \
     --simulsense-dir "${SIMULSENSE_DE}" \
     --tgt-lang de \
-    --policy selective_retain \
-    --probe-ckpt "${CKPT_DIR}/probe.pt" \
+    --policy selective_retain "${acoustic_args[@]}" \
+    --probe-ckpt "$PROBE_CKPT" \
     --heads-json "${CKPT_DIR}/top8_heads_de.json" \
     --chunk-ms "${CHUNK_MS}" \
     --device 2 &
@@ -82,8 +103,8 @@ python3 stage01/run_stage1_streaming.py \
     --qwen-path "${QWEN_PATH}" \
     --simulsense-dir "${SIMULSENSE_DE}" \
     --tgt-lang de \
-    --policy no_retain \
-    --probe-ckpt "${CKPT_DIR}/probe.pt" \
+    --policy no_retain "${acoustic_args[@]}" \
+    --probe-ckpt "$PROBE_CKPT" \
     --heads-json "${CKPT_DIR}/top8_heads_de.json" \
     --chunk-ms "${CHUNK_MS}" \
     --device 3 &
@@ -99,8 +120,8 @@ python3 stage01/run_stage1_streaming.py \
     --qwen-path "${QWEN_PATH}" \
     --simulsense-dir "${SIMULSENSE_ZH}" \
     --tgt-lang zh \
-    --policy fixed_holdback \
-    --probe-ckpt "${CKPT_DIR}/probe.pt" \
+    --policy fixed_holdback "${acoustic_args[@]}" \
+    --probe-ckpt "$PROBE_CKPT" \
     --heads-json "${CKPT_DIR}/top8_heads_zh.json" \
     --match-budget-from "${OUT_ROOT}/en_zh/selective_retain/turn_audit.jsonl" \
     --chunk-ms "${CHUNK_MS}" \
@@ -114,8 +135,8 @@ python3 stage01/run_stage1_streaming.py \
     --qwen-path "${QWEN_PATH}" \
     --simulsense-dir "${SIMULSENSE_ZH}" \
     --tgt-lang zh \
-    --policy repeated_input \
-    --probe-ckpt "${CKPT_DIR}/probe.pt" \
+    --policy repeated_input "${acoustic_args[@]}" \
+    --probe-ckpt "$PROBE_CKPT" \
     --heads-json "${CKPT_DIR}/top8_heads_zh.json" \
     --match-budget-from "${OUT_ROOT}/en_zh/selective_retain/turn_audit.jsonl" \
     --chunk-ms "${CHUNK_MS}" \
@@ -129,8 +150,8 @@ python3 stage01/run_stage1_streaming.py \
     --qwen-path "${QWEN_PATH}" \
     --simulsense-dir "${SIMULSENSE_DE}" \
     --tgt-lang de \
-    --policy fixed_holdback \
-    --probe-ckpt "${CKPT_DIR}/probe.pt" \
+    --policy fixed_holdback "${acoustic_args[@]}" \
+    --probe-ckpt "$PROBE_CKPT" \
     --heads-json "${CKPT_DIR}/top8_heads_de.json" \
     --match-budget-from "${OUT_ROOT}/en_de/selective_retain/turn_audit.jsonl" \
     --chunk-ms "${CHUNK_MS}" \
@@ -144,8 +165,8 @@ python3 stage01/run_stage1_streaming.py \
     --qwen-path "${QWEN_PATH}" \
     --simulsense-dir "${SIMULSENSE_DE}" \
     --tgt-lang de \
-    --policy repeated_input \
-    --probe-ckpt "${CKPT_DIR}/probe.pt" \
+    --policy repeated_input "${acoustic_args[@]}" \
+    --probe-ckpt "$PROBE_CKPT" \
     --heads-json "${CKPT_DIR}/top8_heads_de.json" \
     --match-budget-from "${OUT_ROOT}/en_de/selective_retain/turn_audit.jsonl" \
     --chunk-ms "${CHUNK_MS}" \

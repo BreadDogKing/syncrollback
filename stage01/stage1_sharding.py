@@ -211,7 +211,8 @@ def merge_stage1_shards(
         for summary in shard_summaries
     ):
         raise ValueError("shard run configurations do not match")
-    decode_keys = ("multiturn_adapter_dir", "external_tail_truncation_enabled", "max_new_tokens")
+    decode_keys = ("multiturn_adapter_dir", "external_tail_truncation_enabled", "max_new_tokens",
+                   "acoustic_mode", "acoustic_parameters", "acoustic_tree_sha256", "c2_sha256")
     decode_configs = [
         {key: item[key] for key in decode_keys if key in item}
         for item in shard_summaries

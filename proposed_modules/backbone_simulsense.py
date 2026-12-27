@@ -372,6 +372,7 @@ class WhisperQwenSTModel(nn.Module):
             wav = wav.mean(axis=-1)
         total_samples = len(wav)
         if total_samples == 0 or cur_samples <= 0:
+            self.last_speech_slice = None
             d_w = int(getattr(self.speech_encoder.config, "d_model", 1280))
             d_l = int(self.embed_tokens.weight.shape[-1])
             return (
@@ -411,9 +412,17 @@ class WhisperQwenSTModel(nn.Module):
             hidden = enc_out.last_hidden_state  # [1, 1500, D_whisper]
 
         total_frames = max(1, min(hidden.shape[1], int(round(total_samples / self.samples_per_frame))))
-        cur_frames = max(1, min(total_frames, int(round(cur_samples / self.samples_per_frame))))
-        start_f = total_frames - cur_frames
+        # Use a common frame origin for both bounds. Rounding two durations
+        # separately shifts odd carried counts by one at half-frame tails.
+        left_samples = total_samples - cur_samples
+        start_f = min(hidden.shape[1] - 1, int(round(left_samples / self.samples_per_frame)))
+        total_frames = max(total_frames, start_f + 1)
         raw_slice = hidden[:, start_f:total_frames, :].contiguous()
+        self.last_speech_slice = {
+            "encoder_start_sample": len(context_wav) - total_samples,
+            "raw_start_frame": start_f,
+            "raw_end_frame": total_frames,
+        }
 
         with autocast_context(self.device, self.dtype):
             adapted = self.speech_adapter(raw_slice)

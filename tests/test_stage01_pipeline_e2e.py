@@ -191,7 +191,7 @@ class _TailTruncationModel(_FakeStreamingModel):
         attention = None
         if observer is not None:
             attention = torch.zeros((2, frame_count))
-            attention[0, 4] = 1.0
+            attention[0, min(4, frame_count - 1)] = 1.0
             attention[1, -4:] = 1.0
         return SimpleNamespace(
             draft_token_ids=[7, 8],
@@ -622,3 +622,116 @@ def test_evaluator_rejects_xcomet_score_count_mismatch(tmp_path: Path, monkeypat
             comet_model="mock/XCOMET",
             require_xcomet=True,
         )
+
+
+@pytest.mark.parametrize("policy", ["probe_only", "pre_decode_c2", "repeated_input_c2"])
+def test_adaptive_carry_and_drain(policy):
+    requests = iter([0, 35, 23])
+
+    def predict(p):
+        assert p.shape == (1, 3, 40) and p.dtype == np.float32
+        return [next(requests)]
+
+    model = _FakeStreamingModel()
+    _, turns = stream_single_utterance(
+        model, np.zeros(3*15360 + 320, dtype=np.float32), utt_id="adaptive", tgt_lang="zh",
+        policy=policy, chunk_ms=960, probe=_TailTruncationProbe(), natural_end=False,
+        acoustic_detector=SimpleNamespace(mode="balanced", predict=predict))
+    assert [t["R_frames"] for t in turns] == [0, 35, 23, 0]
+    assert [t["actual_resubmitted_old_frames"] for t in turns] == [0, 0, 35, 23]
+    assert [t["adaptive_active"] for t in turns] == [False, True, True, False]
+    assert turns[0]["cut_in_unfinished_word"] and not turns[-1]["end_of_speech_prompt"]
+    full, kept = [48, 48, 83, 24], [48, 13, 60, 24]
+    assert [t["llm_draft_frames"] for t in turns] == (kept if policy == "pre_decode_c2" else full)
+    assert model.committed_audio_frames == (full if policy == "repeated_input_c2" else kept)
+
+
+def test_adaptive_cli_defaults_and_controls(monkeypatch, tmp_path):
+    import stage01.run_stage1_streaming as streaming
+
+    path = tmp_path / "probe.pt"
+    path.write_bytes(b"fixture")
+    args = SimpleNamespace(policy="probe_only", acoustic_mode=None,
+                           acoustic_model_dir=tmp_path, chunk_ms=None, disable_external_truncation=False,
+                           max_retain_frames=35, probe_ckpt=str(path))
+    with pytest.raises(ValueError, match="frozen C2"):
+        streaming.configure_acoustics(args)
+    monkeypatch.setattr(streaming, "C2_SHA256", streaming.sha256(path.read_bytes()).hexdigest())
+    monkeypatch.setattr(streaming, "AcousticDetector", lambda folder, mode: (folder, mode))
+    assert streaming.configure_acoustics(args) == (tmp_path, "balanced") and args.chunk_ms == 960
+    args.acoustic_model_dir = None
+    for policy in ("fixed_holdback", "repeated_input", "no_retain"):
+        args.policy = policy
+        assert streaming.configure_acoustics(args) is None
+    args.acoustic_mode = "balanced"
+    args.disable_external_truncation = True
+    with pytest.raises(ValueError, match="Fixed controls"):
+        streaming.configure_acoustics(args)
+    args.policy = "selective_retain"
+    args.acoustic_mode = "legacy"
+    args.chunk_ms = None
+    assert streaming.configure_acoustics(args) is None and args.chunk_ms == 1000
+
+
+def test_adaptive_selective_protects_tail_without_anticipation():
+    class QuietDraft(_FakeStreamingModel):
+        def draft_turn(self, *args, **kwargs):
+            draft = super().draft_turn(*args, **kwargs)
+            draft.draft_to_audio_attn = torch.zeros(1, draft.num_audio_frames_in_turn)
+            draft.draft_to_audio_attn[0, -1] = 1
+            return draft
+
+    _, turns = stream_single_utterance(
+        QuietDraft(), np.zeros(15360 + 320, dtype=np.float32), utt_id="tail", tgt_lang="zh",
+        policy="selective_retain", chunk_ms=960, enable_external_tail_truncation=False,
+        probe=_TailTruncationProbe(), observer=object(),
+        acoustic_detector=SimpleNamespace(mode="balanced", predict=lambda _: [23]))
+    assert turns[0]["R_frames"] == turns[1]["actual_resubmitted_old_frames"] == 23
+
+
+@pytest.mark.parametrize("policy,retained", [
+    ("no_retain", 0), ("fixed_holdback", 8), ("repeated_input", 8), ("selective_retain", 23),
+])
+def test_adaptive_shared_text_boundary_preserves_control_budgets(policy, retained):
+    class CleanProbe:
+        def predict_probs(self, raw):
+            z = torch.zeros(1, raw.shape[1])
+            return z, z, torch.ones_like(z)
+
+    requests = iter([23])
+    _, turns = stream_single_utterance(
+        _TailTruncationModel(), np.zeros(15360 + 320, dtype=np.float32),
+        utt_id="adaptive", tgt_lang="zh", policy=policy, chunk_ms=960,
+        probe=CleanProbe(), observer=object(), fixed_mean_frames=8,
+        acoustic_detector=SimpleNamespace(mode="balanced", predict=lambda _: [next(requests)]))
+    first, last = turns
+    assert not first["cut_in_unfinished_word"] and first["adaptive_active"]
+    assert first["adaptive_requested_frames"] == 23
+    assert first["accepted_tokens"] == 1 and first["external_rule_truncated"]
+    assert last["actual_resubmitted_old_frames"] == first["R_frames"]
+    if policy == "selective_retain":
+        assert first["R_frames"] >= retained
+    else:
+        assert first["R_frames"] == retained
+    assert last["R_frames"] == last["adaptive_requested_frames"] == 0
+
+
+def test_adaptive_tiny_backbone_receives_odd_tail_at_cropped_end(tmp_path):
+    from proposed_modules.word_completeness_probe import WordCompletenessProbe
+
+    model = _build_tiny_backbone()
+    model.explicit_end_of_speech = True
+    path = tmp_path / "crop.wav"
+    sf.write(str(path), np.zeros(15360 + 480, dtype=np.float32), 16000)
+    detector = SimpleNamespace(mode="balanced", digests={}, predict=lambda _: [23])
+    out = tmp_path / "adaptive"
+    summary = run_stage1_dataset(
+        model, [{"id": "crop", "wav_path": str(path), "natural_end": False}],
+        output_dir=out, tgt_lang="zh", policy="probe_only", chunk_ms=960, max_new_tokens=3,
+        probe=WordCompletenessProbe(encoder_dim=32).eval(), acoustic_detector=detector)
+    first, last = map(json.loads, (out / "turn_audit.jsonl").read_text().splitlines())
+    assert summary["acoustic_mode"] == "balanced"
+    assert summary["total_actual_resubmitted_old_frames"] == 23
+    assert last["actual_resubmitted_old_frames"] == first["R_frames"] == 23
+    assert last["llm_draft_frames"] == 25
+    assert last["is_final_turn"] and not last["end_of_speech_prompt"] and last["R_frames"] == 0
