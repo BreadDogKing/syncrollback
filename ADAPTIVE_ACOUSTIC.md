@@ -46,3 +46,9 @@ export PYTHONPATH="$ACOUSTIC_PYTHON${PYTHONPATH:+:$PYTHONPATH}"
 En→Zh 复用自然开发集，按样本 ID 和切点样点匹配。4 个预设各 2,272 个切点与原计划差异均为 0。balanced 完整覆盖 1,328/1,566，检出正例 1,377 个，检出起点 MAE 3.39 帧，宽口径误触发 130/706。开发集参与选参。
 
 CPU 进一步用真实 C2、缓存 Whisper 特征和模拟草稿与提交验证 probe_only。首切点 23 帧，2,272 个切点无差异，模拟接收共 20,821 帧，含末轮 4,033 帧。两个 10 ms 零带入末轮仅核对时钟。宿主原模型回放约 36.9 秒，镜像内推理副本约 33.5 秒，包含缓存读取。没有真实 LLM 预算、在线 NPU、英德或翻译质量与延迟收益结论。
+
+## Empty-turn recovery in new runs
+
+After two non-final turns without accepted alphanumeric text, new deferred runs use C2 on recent visible speech. A retry is eligible with at least eight active frames in the last 96 visible frames. If greedy decoding would stop immediately and its stop probability is at most 0.95, inspect at most 16 highest-scoring candidates and select the first ordinary non-space token with probability at least 0.01. If none qualifies, preserve EOS. Later EOS, the normal text safety controller and truncation rules remain in effect. This is a retry threshold, not a hard output deadline: inactive audio, high stop confidence or no valid token candidate can still lead to further waiting. A successful retry does not guarantee semantic correctness.
+
+Fixed runs use C2 only as an activity detector for this guard. Their ordinary quotas remain fixed, while an empty turn can still defer its full pending audio. Frozen protocols keep their prior behavior. The compare script enables two-turn recovery for new non-legacy comparisons and disables both recovery and deferral in legacy mode. Settings and intervention receipts are recorded per turn.

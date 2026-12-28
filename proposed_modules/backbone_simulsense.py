@@ -182,6 +182,7 @@ class DraftTurnOutput:
     per_head_readback: Optional[torch.Tensor] = None
     audio_column_map: list[dict[str, int | None]] = field(default_factory=list)
     observer_abstain: bool = False
+    initial_stop_overridden: bool = False
 
 
 def _clone_dynamic_cache(past_key_values: Any) -> Any:
@@ -472,6 +473,7 @@ class WhisperQwenSTModel(nn.Module):
         is_final_turn: bool = False,
         temperature: float = 0.0,
         source_frame_start: int | None = None,
+        recover_empty: bool = False,
     ) -> DraftTurnOutput:
         """Run a non-mutating draft decode turn with native SDPA Fast-DOA observation."""
         S = int(adapted_speech_embeds.shape[1])
@@ -519,6 +521,7 @@ class WhisperQwenSTModel(nn.Module):
         draft_ids: List[int] = []
         draft_probs: List[float] = []
         hit_eos = False
+        initial_stop_overridden = False
 
         with fast_doa_observer_context(observer):
             with autocast_context(self.device, self.dtype):
@@ -540,6 +543,21 @@ class WhisperQwenSTModel(nn.Module):
                     next_id = int(torch.multinomial(scaled, num_samples=1).item())
                 else:
                     next_id = int(torch.argmax(next_logits, dim=-1).item())
+                # Only reconsider an actual first-step stop. Keep the original
+                # probability for the truncation policy and subsequent EOS intact.
+                if (_step == 0 and recover_empty and not is_final_turn and temperature <= 1e-6
+                        and next_id in self._stop_token_ids and first_step_stop_prob.item() <= .95):
+                    excluded = set(self._stop_token_ids) | set(getattr(self.tokenizer, "all_special_ids", ()))
+                    for candidate in probs[0].topk(min(16, probs.shape[1])).indices.tolist():
+                        if candidate in excluded:
+                            continue
+                        if probs[0, candidate].item() < .01:
+                            break
+                        text = self.tokenizer.decode([candidate], skip_special_tokens=True)
+                        if text.strip() and "�" not in text:
+                            next_id = candidate
+                            initial_stop_overridden = True
+                            break
                 tok_prob = float(probs[0, next_id].item())
 
                 if next_id in self._stop_token_ids:
@@ -602,6 +620,7 @@ class WhisperQwenSTModel(nn.Module):
             per_head_readback=per_head_readback,
             audio_column_map=audio_column_map,
             observer_abstain=observer_abstain,
+            initial_stop_overridden=initial_stop_overridden,
         )
 
     @torch.inference_mode()

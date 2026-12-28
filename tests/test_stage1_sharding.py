@@ -215,6 +215,7 @@ def test_merge_stage1_shards_rejects_mixed_streaming_prompt_modes(tmp_path):
     ("multiturn_adapter_dir", "/different/adapter"),
     ("external_tail_truncation_enabled", False),
     ("max_new_tokens", 128),
+    ("empty_wait_turns", 2),
     ("acoustic_mode", "balanced"),
     ("acoustic_parameters", {"penalty": 80}),
     ("acoustic_tree_sha256", {"position.joblib": "a"*64}),

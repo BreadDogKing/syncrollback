@@ -1130,3 +1130,87 @@ def test_final_empty_drains_without_writing_an_empty_turn(natural_end):
     assert turns[-1]["actual_resubmitted_old_frames"] == 48
     assert turns[-1]["R_frames"] == turns[-1]["keep_audio_frames"] == 0
     assert inst["prediction"] == "" and not inst["delays"]
+
+
+@pytest.mark.parametrize("active,expected", [(True, [2, 3]), (False, [])])
+def test_empty_speech_guard_and_reset(active, expected):
+    class Activity:
+        def predict_probs(self, raw):
+            activity = torch.full((1, raw.shape[1]), float(active))
+            return activity, activity, activity
+
+    class Model(_EmptyTurns):
+        def draft_turn(self, *args, recover_empty=False, **kwargs):
+            if recover_empty:
+                calls.append(len(self.starts))
+            return super().draft_turn(*args, **kwargs)
+
+    calls = []
+    model = Model({0, 1, 2, 4, 5})
+    wav = np.repeat(np.arange(7*48, dtype=np.float32), 320)
+    _, ts = stream_single_utterance(model, wav, utt_id="gap", tgt_lang="zh", policy="fixed_holdback",
+                                    chunk_ms=960, fixed_mean_frames=0, wait_probe=Activity())
+    assert calls == expected
+    assert [t["empty_streak_before"] for t in ts] == [0, 1, 2, 3, 0, 1, 2]
+    assert ts[3]["actual_resubmitted_old_frames"] == 144
+    assert not ts[-1]["recovery_enabled"]
+
+
+@pytest.mark.parametrize("recover,final,margin,expected", [
+    (False, False, 1., []), (True, True, 1., []), (True, False, 10., []), (True, False, 1., [7])])
+def test_first_stop_only_keeps_raw_probability(recover, final, margin, expected):
+    model = _build_tiny_backbone()
+    state = model.init_streaming_state("zh")
+    original = model.llm.forward
+    calls = []
+
+    def forward(*args, **kwargs):
+        output = original(*args, **kwargs)
+        scores = output.logits[:, -1]
+        scores.fill_(-100.)
+        scores[0, 2] = margin
+        scores[0, 7] = 0.
+        calls.append(1)
+        return output
+
+    model.llm.forward = forward
+    out = model.draft_turn(state, torch.zeros((1, 6, 64)), recover_empty=recover,
+                           max_new_tokens=4, is_final_turn=final)
+    assert out.draft_token_ids == expected
+    assert out.initial_stop_overridden == bool(expected)
+    assert len(calls) == 1 + len(expected)
+    assert out.first_step_stop_prob == pytest.approx(1 / (1 + np.exp(-margin)))
+    if expected:
+        assert out.draft_token_probs[0] == pytest.approx(1 / (1 + np.exp(margin)))
+
+
+def test_recovery_cannot_override_frozen_or_missing_activity():
+    from stage01.run_stage1_streaming import _wait_limit
+
+    assert _wait_limit(None, False, object(), object(), None) == 0
+    assert _wait_limit(None, True, object(), object(), None) == 2
+    assert _wait_limit(None, True, None, object(), None) == 2
+    assert _wait_limit(0, True, object(), object(), None) == 0
+    for limit, defer, probe in [(2, False, object()), (2, True, None), (-1, True, object())]:
+        with pytest.raises(ValueError):
+            _wait_limit(limit, defer, None, probe, None)
+
+
+def test_recent_speech_guard_ignores_stale_audio_and_punctuation():
+    class Activity:
+        def predict_probs(self, raw):
+            z = torch.zeros((1, raw.shape[1]))
+            z[0, :8] = 1.
+            return z, z, z
+
+    model = _EmptyTurns({0, 1, 2, 4, 5})
+    model.tokenizer = SimpleNamespace(decode=lambda ids, **kw: "，" if ids else "")
+    wav = np.repeat(np.arange(6*48, dtype=np.float32), 320)
+    _, turns = stream_single_utterance(
+        model, wav, utt_id="stale", tgt_lang="zh", policy="no_retain",
+        chunk_ms=960, wait_probe=Activity())
+    assert turns[2]["recent_active_frames"] == 0
+    assert not turns[2]["recovery_enabled"]
+    assert turns[4]["empty_streak_before"] == 4
+    assert turns[4]["recovery_enabled"]
+    assert not turns[5]["recovery_enabled"]

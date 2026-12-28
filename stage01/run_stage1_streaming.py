@@ -162,6 +162,17 @@ def _defer_empty_default(override: Optional[bool], *, frozen: bool = False) -> b
     return not frozen
 
 
+def _wait_limit(limit, defer_empty, acoustic_detector, probe, wait_probe):
+    if limit is None:
+        limit = 2 if defer_empty and (acoustic_detector is not None or probe is not None
+                                      or wait_probe is not None) else 0
+    if type(limit) is not int or limit < 0:
+        raise ValueError("empty_wait_turns must be a non-negative integer")
+    if limit and (not defer_empty or (probe is None and wait_probe is None)):
+        raise ValueError("Empty-turn recovery requires deferral and C2 activity")
+    return limit
+
+
 def _encode_pending(
     model: WhisperQwenSTModel,
     context_wav: np.ndarray,
@@ -219,6 +230,8 @@ def stream_single_utterance(
     probe_trigger: float = 0.5,
     acoustic_detector: Optional[AcousticDetector] = None,
     defer_empty: Optional[bool] = None,
+    empty_wait_turns: Optional[int] = None,
+    wait_probe: Optional[WordCompletenessProbe] = None,
     empty_policy: str = "E0",
     tau_commit: float = .5,
     tau_hes: Optional[float] = None,
@@ -232,6 +245,7 @@ def stream_single_utterance(
     chunk_samples = max(spf, int(round(sr * (chunk_ms / 1000.0))))
     # Direct safety/verification callers pass locked per-turn quotas without a manifest hash.
     defer_empty = _defer_empty_default(defer_empty, frozen=fixed_quotas is not None)
+    empty_wait_turns = _wait_limit(empty_wait_turns, defer_empty, acoustic_detector, probe, wait_probe)
     if defer_empty and chunk_samples % spf:
         raise ValueError("Empty-turn carry requires frame-aligned chunks")
     total_samples = len(wav)
@@ -287,6 +301,7 @@ def stream_single_utterance(
     )
 
     carried_samples = 0
+    empty_streak = 0
     cursor = 0
     turn_idx = 0
     prev_ca_finish_ms = 0.0
@@ -339,6 +354,7 @@ def stream_single_utterance(
 
         # Run one shared acoustic boundary analysis for truncation and policy diagnostics.
         boundary_info = None
+        channels = None
         selection = {}
         probe_channels = None
         if probe is not None and S > 0 and not (independent and is_final_turn):
@@ -398,11 +414,24 @@ def stream_single_utterance(
         source_start_sample = int(received.get("raw_slice_start_sample", cursor-carried_samples))
         source_frame_start = source_start_sample // spf
         observe_draft = policy == "selective_retain" or semantic_policy or enable_external_tail_truncation
+        recover = False
+        active_frames = None
+        if empty_wait_turns and empty_streak >= empty_wait_turns and not is_final_turn:
+            # Check recent speech in the visible input, never the withheld tail.
+            # Fixed controls use C2 only for activity, not to choose the quota.
+            if channels is not None:
+                activity = channels[0, 2]
+            else:
+                activity = wait_probe.predict_probs(raw_whisper_states)[2][0].detach().float().cpu()
+            visible = int(draft_embeds.shape[1])
+            active_frames = int((activity[:visible][-96:] >= .5).sum().item())
+            recover = active_frames >= 8
         draft_out = model.draft_turn(
             state=state, adapted_speech_embeds=draft_embeds,
             observer=observer if observe_draft else None,
             max_new_tokens=max_new_tokens, is_final_turn=speech_ended,
             source_frame_start=source_frame_start,
+            **({"recover_empty": True} if recover else {}),
         )
         if int(draft_out.num_audio_frames_in_turn) != int(draft_embeds.shape[1]):
             raise ValueError("Draft receipt differs from the acoustic prefix passed to draft_turn")
@@ -612,6 +641,12 @@ def stream_single_utterance(
         prev_ca_finish_ms = ca_time_ms
 
         accepted_text = model.tokenizer.decode(accepted_ids, skip_special_tokens=True)
+        wait_audit = {}
+        if empty_wait_turns:
+            wait_audit = dict(empty_wait_turns=empty_wait_turns, empty_streak_before=empty_streak,
+                              recent_active_frames=active_frames, recovery_enabled=recover,
+                              initial_stop_overridden=bool(getattr(draft_out, "initial_stop_overridden", False)))
+            empty_streak = 0 if any(c.isalnum() for c in accepted_text) else empty_streak + 1
         char_start = char_cursor
         if accepted_text:
             emitted_text_parts.append(accepted_text)
@@ -661,6 +696,7 @@ def stream_single_utterance(
                 "model_emitted_eos": draft_out.stop_reason.value == "eos",
                 **commit_flags(draft_out.stop_reason.value, draft_out.draft_token_ids, accepted_ids),
                 "R_frames": int(planned_retain_frames),
+                **wait_audit,
                 **(dict(defer_empty=True, policy_retain_frames=policy_retain,
                         deferred_empty_frames=S if deferred else 0,
                         drained_empty_frames=S if skip_kv and is_final_turn else 0) if defer_empty else {}),
@@ -736,6 +772,8 @@ def run_stage1_dataset(
     probe_trigger: float = 0.5,
     acoustic_detector: Optional[AcousticDetector] = None,
     defer_empty: Optional[bool] = None,
+    empty_wait_turns: Optional[int] = None,
+    wait_probe: Optional[WordCompletenessProbe] = None,
     empty_policy: str = "E0",
     tau_commit: float = .5,
     tau_hes: Optional[float] = None,
@@ -756,6 +794,7 @@ def run_stage1_dataset(
         raise ValueError("Deferred audio requires a separate run from frozen and matched schedules")
     if acoustic_detector is not None and (frozen_protocol_sha256 or ddev_parameters_by_id is not None):
         raise ValueError("Adaptive experiments require a separate run from the frozen protocol")
+    empty_wait_turns = _wait_limit(empty_wait_turns, defer_empty, acoustic_detector, probe, wait_probe)
     for idx, rec in enumerate(records):
         if type(rec.get("natural_end")) is not bool:
             raise ValueError(f"Record {idx} needs an explicit boolean natural_end")
@@ -792,6 +831,7 @@ def run_stage1_dataset(
             probe=probe,
             probe_trigger=probe_trigger, acoustic_detector=acoustic_detector,
             defer_empty=defer_empty,
+            empty_wait_turns=empty_wait_turns, wait_probe=wait_probe,
             empty_policy=empty_policy, tau_commit=row_tau_commit, tau_hes=tau_hes,
             coverage_options=row_coverage_options,
             observer=observer,
@@ -831,6 +871,8 @@ def run_stage1_dataset(
     )
     if defer_empty:
         summary["defer_empty"] = True
+    if empty_wait_turns:
+        summary["empty_wait_turns"] = empty_wait_turns
     if acoustic_detector is not None:
         summary["acoustic_mode"] = acoustic_detector.mode
         summary["acoustic_parameters"] = PRESETS[acoustic_detector.mode]
@@ -889,6 +931,9 @@ def main() -> None:
                  "sync_rollback_v2", "sync_rollback_v3"],
     )
     parser.add_argument("--empty-policy", choices=["E0", "E1", "E2"], default="E0")
+    parser.add_argument("--empty-wait-turns", type=int,
+                        help="Reconsider greedy first-step EOS after N turns without words. "
+                             "Use 0 for unbounded deferral. Adaptive default is 2.")
     parser.add_argument("--tau-commit", type=float, default=.5)
     parser.add_argument("--tau-hes", type=float)
     parser.add_argument("--frozen-protocol-json", default="")
@@ -944,6 +989,16 @@ def main() -> None:
             args.defer_empty, frozen=bool(args.frozen_protocol_json))
         if args.defer_empty and args.frozen_protocol_json:
             parser.error("Deferred audio cannot change a frozen protocol")
+        if args.empty_wait_turns and (args.empty_wait_turns < 0 or not args.defer_empty):
+            parser.error("Positive --empty-wait-turns requires unfrozen deferred audio")
+        wait_only_path = None
+        if args.empty_wait_turns and acoustic_detector is None:
+            path = Path(args.probe_ckpt) if args.probe_ckpt else (
+                REPO_ROOT / "runs/en_zh_960ms_3track_20261214_r1/train_r1/npu_run/C2.pt")
+            if sha256(path.read_bytes()).hexdigest() != C2_SHA256:
+                parser.error("Empty-turn recovery requires the frozen C2 checkpoint")
+            if not args.probe_ckpt:
+                wait_only_path = path
     except (ValueError, OSError, ImportError) as exc:
         parser.error(str(exc))
     if args.policy not in ROLLBACK_POLICIES:
@@ -1082,6 +1137,8 @@ def main() -> None:
     )
 
     probe = load_probe_checkpoint(args.probe_ckpt, dev) if args.probe_ckpt else None
+    wait_probe = probe if wait_only_path is not None and probe is not None else (
+        load_probe_checkpoint(wait_only_path, dev) if wait_only_path else None)
     heads = load_selected_heads(args.heads_json) if args.heads_json else None
     if args.defer_empty and (heads or args.policy in SEMANTIC_POLICIES):
         heads = (heads or LEGACY_K8)[:6]
@@ -1111,6 +1168,7 @@ def main() -> None:
         fixed_mean_frames=fixed_mean,
         probe_trigger=args.probe_trigger, acoustic_detector=acoustic_detector,
         defer_empty=args.defer_empty,
+        empty_wait_turns=args.empty_wait_turns, wait_probe=wait_probe,
         empty_policy=args.empty_policy, tau_commit=args.tau_commit, tau_hes=args.tau_hes,
         max_retain_frames=args.max_retain_frames,
         enable_external_tail_truncation=not args.disable_external_truncation,
@@ -1123,7 +1181,7 @@ def main() -> None:
         fixed_schedule_arm=args.fixed_schedule_arm or None,
         exploration_config_bytes=exploration_config_bytes,
     )
-    if acoustic_detector is not None:
+    if acoustic_detector is not None or args.empty_wait_turns:
         summary["c2_sha256"] = C2_SHA256
     summary["shard_idx"] = args.shard_idx
     summary["num_shards"] = args.num_shards
