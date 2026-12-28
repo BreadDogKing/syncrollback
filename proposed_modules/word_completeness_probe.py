@@ -46,6 +46,7 @@ class TailBoundaryCandidates:
     cut_in_unfinished_word: bool         # Dedicated check at `S - 1` (immune to nearby word-onset peaks!)
     ended_at_word_boundary: bool         # `not cut_in_unfinished_word`
     unfinished_tail_frames: int          # Estimated broken-subword span from onset to `S` (`0` if clean)
+    unfinished_start_frame: int | None = None  # Earliest frame in the contiguous Ch1 unfinished suffix
 
 
 class WordCompletenessProbe(nn.Module):
@@ -115,9 +116,11 @@ class WordCompletenessProbe(nn.Module):
         speech_active_targets: Tensor,
         valid_mask: Tensor | None = None,
         boundary_pos_weight: float = 3.0,
+        *,
+        cut_weights: Tensor | None = None,
     ) -> Tensor:
         """Joint BCE loss across all 3 channels."""
-        logits = self.forward(encoder_states).float()
+        logits = self.forward(encoder_states, valid_mask=valid_mask).float()
         b_tgt = boundary_targets.float().to(logits.device)
         u_tgt = in_unfinished_targets.float().to(logits.device)
         a_tgt = speech_active_targets.float().to(logits.device)
@@ -136,7 +139,17 @@ class WordCompletenessProbe(nn.Module):
 
         if valid_mask is not None:
             mask = valid_mask.float().to(logits.device)
-            return (loss_mat * mask).sum() / mask.sum().clamp_min(1.0)
+            frame_loss = (loss_mat * mask).sum() / mask.sum().clamp_min(1.0)
+            if cut_weights is None:
+                return frame_loss
+            lengths = mask.sum(-1).long()
+            if (lengths <= 0).any() or cut_weights.shape != lengths.shape:
+                raise ValueError("Expected positive lengths and one cut weight per example")
+            # The data loader checks the physical word-cut class against u_tgt.
+            last_loss = loss_u.gather(1, (lengths - 1).unsqueeze(1)).squeeze(1)
+            return frame_loss + 0.1 * (last_loss * cut_weights.to(last_loss)).mean()
+        if cut_weights is not None:
+            raise ValueError("Cut loss requires valid_mask")
         return loss_mat.mean()
 
 
@@ -204,17 +217,24 @@ def extract_tail_boundary_candidates(
     *,
     min_peak_confidence: float = 0.35,
     unfinished_cut_threshold: float = 0.5,
+    unfinished_start_threshold: float | None = 0.5,
     speech_active_threshold: float = 0.5,
     lookback_window_frames: int = 45,
     conv_margin_frames: int = 1,
     max_subword_holdback_frames: int = 24,
 ) -> TailBoundaryCandidates:
-    """Extract candidate word-onset peaks and independently test whether the cut sliced mid-word."""
+    """Extract onset candidates and detect a mid-word cut.
+
+    When Ch1 marks a contiguous unfinished suffix, its left edge can move the
+    relisten start earlier than a late Ch0 onset candidate. Passing
+    ``unfinished_start_threshold=None`` disables that correction for onset-only
+    diagnostic policies. A missing Ch0 candidate keeps the historical fallback.
+    """
     b_probs = onset_boundary_probs.detach().reshape(-1).float()
     u_probs = in_unfinished_word_probs.detach().reshape(-1).float()
     total_frames = int(b_probs.numel())
     if total_frames == 0:
-        return TailBoundaryCandidates([], 0, False, True, 0)
+        return TailBoundaryCandidates([], 0, False, True, 0, 0)
     if u_probs.numel() != total_frames:
         raise ValueError("onset_boundary_probs and in_unfinished_word_probs must have identical length.")
 
@@ -253,14 +273,24 @@ def extract_tail_boundary_candidates(
             cut_in_unfinished_word=False,
             ended_at_word_boundary=True,
             unfinished_tail_frames=0,
+            unfinished_start_frame=0,
         )
 
     # Chunk cut sliced mid-word! Pick the rightmost word-onset peak `<= total_frames - 1`
     # (including an onset at `total_frames - 2` when only 40ms of the new word was spoken!).
+    # Ch1 supplies the contiguous unfinished suffix.  Its left edge is a
+    # conservative lower bound when Ch0's latest onset candidate is late.
+    unfinished_start = total_frames - 1
+    if unfinished_start_threshold is not None:
+        while (unfinished_start > 0
+               and float(u_probs[unfinished_start - 1].item()) >= float(unfinished_start_threshold)):
+            unfinished_start -= 1
     if candidates:
         onset_frame = max(0, candidates[-1].frame_idx - max(0, int(conv_margin_frames)))
-        unfinished_span = min(total_frames, int(max_subword_holdback_frames), total_frames - onset_frame)
+        start_frame = min(onset_frame, unfinished_start) if unfinished_start_threshold is not None else onset_frame
+        unfinished_span = min(total_frames, int(max_subword_holdback_frames), total_frames - start_frame)
     else:
+        start_frame = unfinished_start
         unfinished_span = min(total_frames, int(max_subword_holdback_frames) // 2)
 
     return TailBoundaryCandidates(
@@ -269,4 +299,5 @@ def extract_tail_boundary_candidates(
         cut_in_unfinished_word=True,
         ended_at_word_boundary=False,
         unfinished_tail_frames=max(1, unfinished_span),
+        unfinished_start_frame=(start_frame if unfinished_start_threshold is not None else None),
     )

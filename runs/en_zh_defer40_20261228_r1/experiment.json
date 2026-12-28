@@ -1,0 +1,66 @@
+{
+  "heads": [
+    [
+      5,
+      4
+    ],
+    [
+      15,
+      11
+    ],
+    [
+      12,
+      24
+    ],
+    [
+      11,
+      10
+    ],
+    [
+      12,
+      25
+    ],
+    [
+      19,
+      27
+    ]
+  ],
+  "balanced": {
+    "weight": 0.5,
+    "threshold": 0.5,
+    "penalty": 80
+  },
+  "source_protocol": "270b0e3ba325cb7757b245ca2368253bccefeb32a4f639d8bc49619e80d05cc7",
+  "prior_configs": {
+    "sync_rollback_v1.json": "0a05cb28189918644fdc2c2b2d8578c5744ea34d2b42352756a9f4390580ab50",
+    "sync_rollback_v2.json": "122d9efff3d6ae8e8fb0534aef7f43c5c4d95ff59a003b0a6f084f99c9db0608",
+    "sync_rollback_v3.json": "0a904467c7425c355da10a55337065fe86523b2035b1edb53d71856e8efd30bc"
+  },
+  "ranked_by": "Legacy readback fold_gain",
+  "ranking_sha256": "b45541a8fa3003e454f91b7331c699bd309e55eccc8195284974965674d03172",
+  "gains": [
+    0.5149662429074194,
+    0.5067761976585506,
+    0.49850544063779356,
+    0.4981926488544136,
+    0.49563923005099475,
+    0.4875593442505207
+  ],
+  "checkpoint": "short_window_step500",
+  "fold_thresholds": "reused unchanged",
+  "scope": "40 En-Zh development talks. 8 freshly decoded arms. Fixed controls reuse schedules from the earlier K6 balanced run before empty-turn override, without claiming matched total receipts.",
+  "fixed_seed": 20261216,
+  "arms": [
+    "legacy_no_retain",
+    "no_retain",
+    "sync_rollback_v1",
+    "sync_rollback_v2",
+    "sync_rollback_v3",
+    "Fixed@sync_rollback_v1",
+    "Fixed@sync_rollback_v2",
+    "Fixed@sync_rollback_v3"
+  ],
+  "defer_except": "legacy_no_retain",
+  "fixed_sha256": "e0f0b5556124dc8979c005a37b9ecdfd302ed7207a810601a4cbaeca4ff5da9a",
+  "reference_branch_commit": "5094c6b38f534cc1ee18b111e0857262acd97f00"
+}

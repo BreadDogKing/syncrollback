@@ -176,6 +176,13 @@ class DraftTurnOutput:
     stop_reason: GenerationStopReason
     draft_to_audio_attn: Optional[torch.Tensor]  # [T_draft, S]
     num_audio_frames_in_turn: int
+    first_step_stop_prob: float = 0.0
+    sampling_temperature: float = 0.0
+    draft_to_audio_readback: Optional[torch.Tensor] = None
+    per_head_readback: Optional[torch.Tensor] = None
+    audio_column_map: list[dict[str, int | None]] = field(default_factory=list)
+    observer_abstain: bool = False
+    initial_stop_overridden: bool = False
 
 
 def _clone_dynamic_cache(past_key_values: Any) -> Any:
@@ -465,8 +472,15 @@ class WhisperQwenSTModel(nn.Module):
         max_new_tokens: int = 48,
         is_final_turn: bool = False,
         temperature: float = 0.0,
+        source_frame_start: int | None = None,
+        recover_empty: bool = False,
+        recovery_stop_ceiling: float = .50,
+        recovery_candidate_floor: float = .05,
     ) -> DraftTurnOutput:
         """Run a non-mutating draft decode turn with native SDPA Fast-DOA observation."""
+        if recover_empty and (not 0 <= recovery_stop_ceiling <= 1
+                              or not 0 <= recovery_candidate_floor <= 1):
+            raise ValueError("EOS recovery thresholds must be in [0, 1]")
         S = int(adapted_speech_embeds.shape[1])
         user_prefix, assistant_prefix = self._streaming_user_audio_prompt_embeds(
             state.tgt_lang, is_final_turn=is_final_turn,
@@ -483,8 +497,28 @@ class WhisperQwenSTModel(nn.Module):
 
         working_kv = _clone_dynamic_cache(state.past_key_values)
 
+        has_source_map_observer = observer is not None and hasattr(observer, "collect_draft_readback")
         if observer is not None and S > 0:
-            observer.start_turn(audio_start_pos=audio_start, audio_end_pos=audio_end)
+            if has_source_map_observer:
+                spans = []
+                for span in state.turn_spans:
+                    frames = span.source_frame_span
+                    if frames is None or span.audio_span[1]-span.audio_span[0] != frames[1]-frames[0]:
+                        continue
+                    spans.append(dict(
+                        kv_start=span.audio_span[0],kv_end=span.audio_span[1],
+                        source_start_frame=frames[0],source_end_frame=frames[1],
+                        turn_index=(state.turn_index-1 if span.source_turn_index is None else span.source_turn_index),
+                        version=(state.turn_index-1 if span.source_version is None else span.source_version),
+                    ))
+                spans.append(dict(kv_start=audio_start,kv_end=audio_end,
+                                  source_start_frame=source_frame_start,
+                                  source_end_frame=(None if source_frame_start is None else source_frame_start+S),
+                                  turn_index=state.turn_index,version=state.turn_index))
+                observer.start_turn(audio_start_pos=audio_start,audio_end_pos=audio_end,
+                                    audio_spans=spans)
+            else:
+                observer.start_turn(audio_start_pos=audio_start,audio_end_pos=audio_end)
 
         # Prefill + autoregressive decoding under `fast_doa_observer_context(observer)`:
         # - Prefill's last query position predicts `draft_ids[0]`, so its Q/K slice is row 0.
@@ -492,6 +526,7 @@ class WhisperQwenSTModel(nn.Module):
         draft_ids: List[int] = []
         draft_probs: List[float] = []
         hit_eos = False
+        initial_stop_overridden = False
 
         with fast_doa_observer_context(observer):
             with autocast_context(self.device, self.dtype):
@@ -503,6 +538,8 @@ class WhisperQwenSTModel(nn.Module):
                 )
                 working_kv = prefill_out.past_key_values
                 next_logits = prefill_out.logits[:, -1, :]  # [1, V]
+                first_step_stop_prob = torch.softmax(next_logits.float(),dim=-1)[
+                    0,list(self._stop_token_ids)].sum()
 
             for _step in range(max_new_tokens):
                 probs = torch.softmax(next_logits.float(), dim=-1)
@@ -511,6 +548,22 @@ class WhisperQwenSTModel(nn.Module):
                     next_id = int(torch.multinomial(scaled, num_samples=1).item())
                 else:
                     next_id = int(torch.argmax(next_logits, dim=-1).item())
+                # Only reconsider an actual first-step stop. Keep the original
+                # probability for the truncation policy and subsequent EOS intact.
+                if (_step == 0 and recover_empty and not is_final_turn and temperature <= 1e-6
+                        and next_id in self._stop_token_ids
+                        and first_step_stop_prob.item() <= recovery_stop_ceiling):
+                    excluded = set(self._stop_token_ids) | set(getattr(self.tokenizer, "all_special_ids", ()))
+                    for candidate in probs[0].topk(min(16, probs.shape[1])).indices.tolist():
+                        if candidate in excluded:
+                            continue
+                        if probs[0, candidate].item() < recovery_candidate_floor:
+                            break
+                        text = self.tokenizer.decode([candidate], skip_special_tokens=True)
+                        if text.strip() and "�" not in text:
+                            next_id = candidate
+                            initial_stop_overridden = True
+                            break
                 tok_prob = float(probs[0, next_id].item())
 
                 if next_id in self._stop_token_ids:
@@ -543,11 +596,21 @@ class WhisperQwenSTModel(nn.Module):
         else:
             stop_reason = GenerationStopReason.MAX_TOKENS
 
-        attn_matrix = (
-            observer.collect_draft_to_audio_attention(len(draft_ids))
-            if observer is not None and S > 0
-            else None
-        )
+        readback=per_head_readback=None
+        audio_column_map=[]
+        observer_abstain=False
+        if observer is not None and S > 0 and has_source_map_observer:
+            readback,per_head_readback,audio_column_map=observer.collect_draft_readback(len(draft_ids))
+            observer_abstain=bool(observer.observer_abstain)
+            attn_matrix=(None if observer_abstain else
+                         observer.collect_draft_to_audio_attention(len(draft_ids)))
+            observer_abstain=bool(observer.observer_abstain)
+            if observer_abstain:
+                readback=per_head_readback=None
+        elif observer is not None and S > 0:
+            attn_matrix=observer.collect_draft_to_audio_attention(len(draft_ids))
+        else:
+            attn_matrix=None
         draft_text = self.tokenizer.decode(draft_ids, skip_special_tokens=True)
 
         return DraftTurnOutput(
@@ -557,6 +620,13 @@ class WhisperQwenSTModel(nn.Module):
             stop_reason=stop_reason,
             draft_to_audio_attn=attn_matrix,
             num_audio_frames_in_turn=S,
+            first_step_stop_prob=float(first_step_stop_prob.item()),
+            sampling_temperature=float(temperature),
+            draft_to_audio_readback=readback,
+            per_head_readback=per_head_readback,
+            audio_column_map=audio_column_map,
+            observer_abstain=observer_abstain,
+            initial_stop_overridden=initial_stop_overridden,
         )
 
     @torch.inference_mode()
@@ -570,6 +640,8 @@ class WhisperQwenSTModel(nn.Module):
         max_kv_len: Optional[int] = None,
         min_recent_audio_frames: int = 100,
         is_final_turn: bool = False,
+        audio_source_start_sample: int | None = None,
+        samples_per_frame: int = 320,
     ) -> None:
         """Commit ONLY `[0, keep_audio_frames)` + `accepted_token_ids` to persistent Raw-KV.
 
@@ -611,6 +683,13 @@ class WhisperQwenSTModel(nn.Module):
                     turn_start=turn_start,
                     audio_span=(audio_start, audio_end),
                     text_span=(text_start, text_end),
+                    source_frame_span=(
+                        None if audio_source_start_sample is None else
+                        (audio_source_start_sample//samples_per_frame,
+                         audio_source_start_sample//samples_per_frame+keep_f)
+                    ),
+                    source_turn_index=state.turn_index,
+                    source_version=state.turn_index,
                 )
             )
 

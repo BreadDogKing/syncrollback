@@ -1,0 +1,149 @@
+{
+  "scope": "synthetic_cpu_only",
+  "runs": [
+    {
+      "policy": "probe_only",
+      "total_actual_resubmitted_old_frames": 9,
+      "total_planned_old_frames": 9,
+      "final_turn_received_old_frames": 9,
+      "frozen_protocol_sha256": "2e7f1d62c67cb4ceef334284001fe3aa79f81fa576128b3bcb61b1e3bb523bd0",
+      "ddev_parameter_receipts": {
+        "s": {
+          "fold": 0,
+          "low": 0.44550129771232605,
+          "high": 4.700000000000003,
+          "tau_commit": 0.5,
+          "fit_talks_sha256": "757b621a2a2f22e9dc1a0456a12692c2768d80e0f83f6a2f439959996d8f59f2",
+          "uncalibrated_default_fallback": true
+        }
+      }
+    },
+    {
+      "policy": "semantic_only",
+      "total_actual_resubmitted_old_frames": 35,
+      "total_planned_old_frames": 35,
+      "final_turn_received_old_frames": 35,
+      "frozen_protocol_sha256": "2e7f1d62c67cb4ceef334284001fe3aa79f81fa576128b3bcb61b1e3bb523bd0",
+      "ddev_parameter_receipts": {
+        "s": {
+          "fold": 0,
+          "low": 0.44550129771232605,
+          "high": 4.700000000000003,
+          "tau_commit": 0.5,
+          "fit_talks_sha256": "757b621a2a2f22e9dc1a0456a12692c2768d80e0f83f6a2f439959996d8f59f2",
+          "uncalibrated_default_fallback": true
+        }
+      }
+    },
+    {
+      "policy": "sync_holdback_no_trunc",
+      "total_actual_resubmitted_old_frames": 35,
+      "total_planned_old_frames": 35,
+      "final_turn_received_old_frames": 35,
+      "frozen_protocol_sha256": "2e7f1d62c67cb4ceef334284001fe3aa79f81fa576128b3bcb61b1e3bb523bd0",
+      "ddev_parameter_receipts": {
+        "s": {
+          "fold": 0,
+          "low": 0.44550129771232605,
+          "high": 4.700000000000003,
+          "tau_commit": 0.5,
+          "fit_talks_sha256": "757b621a2a2f22e9dc1a0456a12692c2768d80e0f83f6a2f439959996d8f59f2",
+          "uncalibrated_default_fallback": true
+        }
+      }
+    },
+    {
+      "policy": "sync_rollback_full",
+      "total_actual_resubmitted_old_frames": 35,
+      "total_planned_old_frames": 35,
+      "final_turn_received_old_frames": 35,
+      "frozen_protocol_sha256": "2e7f1d62c67cb4ceef334284001fe3aa79f81fa576128b3bcb61b1e3bb523bd0",
+      "ddev_parameter_receipts": {
+        "s": {
+          "fold": 0,
+          "low": 0.44550129771232605,
+          "high": 4.700000000000003,
+          "tau_commit": 0.5,
+          "fit_talks_sha256": "757b621a2a2f22e9dc1a0456a12692c2768d80e0f83f6a2f439959996d8f59f2",
+          "uncalibrated_default_fallback": true
+        }
+      }
+    },
+    {
+      "policy": "fixed_holdback",
+      "total_actual_resubmitted_old_frames": 9,
+      "total_planned_old_frames": 9,
+      "final_turn_received_old_frames": 9,
+      "frozen_protocol_sha256": "2e7f1d62c67cb4ceef334284001fe3aa79f81fa576128b3bcb61b1e3bb523bd0",
+      "ddev_parameter_receipts": {
+        "s": {
+          "fold": 0,
+          "low": 0.44550129771232605,
+          "high": 4.700000000000003,
+          "tau_commit": 0.5,
+          "fit_talks_sha256": "757b621a2a2f22e9dc1a0456a12692c2768d80e0f83f6a2f439959996d8f59f2",
+          "uncalibrated_default_fallback": true
+        }
+      },
+      "fixed_schedule_name": "Fixed@probe_only",
+      "fixed_schedule_sha256": "5bfc85ab081e48b88757aadf6b3ddd3e58bf9d6e10acfb36636033266bdba937"
+    },
+    {
+      "policy": "fixed_holdback",
+      "total_actual_resubmitted_old_frames": 35,
+      "total_planned_old_frames": 35,
+      "final_turn_received_old_frames": 35,
+      "frozen_protocol_sha256": "2e7f1d62c67cb4ceef334284001fe3aa79f81fa576128b3bcb61b1e3bb523bd0",
+      "ddev_parameter_receipts": {
+        "s": {
+          "fold": 0,
+          "low": 0.44550129771232605,
+          "high": 4.700000000000003,
+          "tau_commit": 0.5,
+          "fit_talks_sha256": "757b621a2a2f22e9dc1a0456a12692c2768d80e0f83f6a2f439959996d8f59f2",
+          "uncalibrated_default_fallback": true
+        }
+      },
+      "fixed_schedule_name": "Fixed@semantic_only",
+      "fixed_schedule_sha256": "5bfc85ab081e48b88757aadf6b3ddd3e58bf9d6e10acfb36636033266bdba937"
+    },
+    {
+      "policy": "fixed_holdback",
+      "total_actual_resubmitted_old_frames": 35,
+      "total_planned_old_frames": 35,
+      "final_turn_received_old_frames": 35,
+      "frozen_protocol_sha256": "2e7f1d62c67cb4ceef334284001fe3aa79f81fa576128b3bcb61b1e3bb523bd0",
+      "ddev_parameter_receipts": {
+        "s": {
+          "fold": 0,
+          "low": 0.44550129771232605,
+          "high": 4.700000000000003,
+          "tau_commit": 0.5,
+          "fit_talks_sha256": "757b621a2a2f22e9dc1a0456a12692c2768d80e0f83f6a2f439959996d8f59f2",
+          "uncalibrated_default_fallback": true
+        }
+      },
+      "fixed_schedule_name": "Fixed@sync_holdback_no_trunc",
+      "fixed_schedule_sha256": "5bfc85ab081e48b88757aadf6b3ddd3e58bf9d6e10acfb36636033266bdba937"
+    },
+    {
+      "policy": "fixed_holdback",
+      "total_actual_resubmitted_old_frames": 35,
+      "total_planned_old_frames": 35,
+      "final_turn_received_old_frames": 35,
+      "frozen_protocol_sha256": "2e7f1d62c67cb4ceef334284001fe3aa79f81fa576128b3bcb61b1e3bb523bd0",
+      "ddev_parameter_receipts": {
+        "s": {
+          "fold": 0,
+          "low": 0.44550129771232605,
+          "high": 4.700000000000003,
+          "tau_commit": 0.5,
+          "fit_talks_sha256": "757b621a2a2f22e9dc1a0456a12692c2768d80e0f83f6a2f439959996d8f59f2",
+          "uncalibrated_default_fallback": true
+        }
+      },
+      "fixed_schedule_name": "Fixed@sync_rollback_full",
+      "fixed_schedule_sha256": "5bfc85ab081e48b88757aadf6b3ddd3e58bf9d6e10acfb36636033266bdba937"
+    }
+  ]
+}

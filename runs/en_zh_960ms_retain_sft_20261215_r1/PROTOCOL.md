@@ -1,0 +1,4 @@
+En-Zh 960 ms. Training manifest 3f75fd52 from short_window, dev fb1df6ae. Keep all exclusions.
+Mapping seed 20261215, CPython Random shuffle [zero, fixed, c2] in counts 2400,2400,3200, then randint(4,10) in manifest order for fixed. Visit and initialization seed 20261211.
+C2 d4fd81be at trigger .5, peak .35, margin 1, cap 35, CPU probe. BF16 Whisper, normalize on, padding mask off, 15s left. No final retain. Preserve real end prompt.
+Prior tolerances. FP32 tiny model logits, losses and gradients atol 2e-5, rtol 2e-4. Real BF16 short tree vs explicit reference max logit error <= 0.5, absolute CE difference <= .05, cosine >= .98 per trainable group, record top-1 flips. At fixed shape, masked Draft perturbation must leave future logits unchanged on host. Require finite updates for both groups and nonzero cross-round gradients. No training before all gates. Stop 500 on 1000 cosine, checkpoints 64/128/250/500. Never rerun historical prefix, pilot or confirmation.

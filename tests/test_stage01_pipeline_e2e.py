@@ -191,7 +191,7 @@ class _TailTruncationModel(_FakeStreamingModel):
         attention = None
         if observer is not None:
             attention = torch.zeros((2, frame_count))
-            attention[0, min(4, frame_count - 1)] = 1.0
+            attention[0, 4] = 1.0
             attention[1, -4:] = 1.0
         return SimpleNamespace(
             draft_token_ids=[7, 8],
@@ -225,6 +225,26 @@ def test_all_policies_apply_the_same_external_tail_truncation_rule():
         assert first_turn["external_rule_truncated"] is True
 
 
+@pytest.mark.parametrize("policy", ["no_retain", "fixed_holdback", "semantic_only", "sync_holdback_no_trunc"])
+def test_default_policies_disable_external_text_truncation(policy):
+    wav = np.zeros(15360 + 8 * 320, dtype=np.float32)
+    model = _FakeStreamingModel() if policy == "no_retain" else _SemanticStreamingModel()
+    _, audits = stream_single_utterance(
+        model, wav, utt_id=f"default-{policy}", tgt_lang="zh",
+        policy=policy, chunk_ms=960,
+        probe=_TailTruncationProbe(), observer=object())
+    assert all(not turn["external_rule_truncated"] for turn in audits)
+    assert all(turn["accepted_ids"] == turn["raw_draft_ids"] for turn in audits)
+
+
+def test_full_policy_cannot_silently_cut_when_disabled():
+    with pytest.raises(ValueError, match="requires draft truncation"):
+        stream_single_utterance(
+            _SemanticStreamingModel(), np.zeros(15360 + 320, dtype=np.float32),
+            utt_id="rollback-default", tgt_lang="zh", policy="sync_rollback_full",
+            chunk_ms=960, probe=_TailTruncationProbe(), observer=object())
+
+
 def test_budget_match_counts_old_frames_received_on_final_input(tmp_path: Path):
     audit_path = tmp_path / "turn_audit.jsonl"
     audit_path.write_text(
@@ -240,6 +260,63 @@ def test_budget_match_counts_old_frames_received_on_final_input(tmp_path: Path):
     )
 
     assert compute_actual_mean_resubmitted_frames(audit_path) == 7.0
+
+
+@pytest.mark.parametrize('policy,expected', [('probe_only', 9), ('mfa_word_holdback', 15)])
+def test_independent_commit_and_final_receive(policy, expected, monkeypatch):
+    import stage01.run_stage1_streaming as streaming
+
+    def forbidden(**kwargs):
+        pytest.fail('Independent policy went through attention coordination')
+
+    monkeypatch.setattr(streaming, 'coordinate_text_commit_and_tail_retention', forbidden)
+    model = _FakeStreamingModel()
+    _, turns = stream_single_utterance(
+        model, np.zeros(15360 + 320, dtype=np.float32), utt_id='cut', tgt_lang='zh',
+        policy=policy, chunk_ms=960, enable_external_tail_truncation=False,
+        probe=_TailTruncationProbe() if policy == 'probe_only' else None, word_intervals=[[10560, 15520]])
+    assert [turn['planned_retain_frames'] for turn in turns] == [expected, 0]
+    assert [turn['actual_resubmitted_old_frames'] for turn in turns] == [0, expected]
+    assert model.committed_audio_frames == [48 - expected, expected + 1]
+    assert all(turn['accepted_ids'] == turn['raw_draft_ids'] for turn in turns)
+
+
+@pytest.mark.parametrize("policy,kwargs,expected_retain", [
+    ("pre_decode_c2", {"probe": _TailTruncationProbe()}, 9),
+    ("pre_decode_fixed", {"fixed_quotas": [8]}, 8),
+    ("pre_decode_mfa", {"word_intervals": [[10560, 15520]]}, 15),
+])
+def test_pre_decode_policies_draft_and_commit_the_same_prefix(policy, kwargs, expected_retain):
+    model = _FakeStreamingModel()
+    _, turns = stream_single_utterance(
+        model, np.zeros(15360 + 320, dtype=np.float32), utt_id=policy, tgt_lang="zh",
+        policy=policy, chunk_ms=960, enable_external_tail_truncation=False, **kwargs)
+    assert [t["planned_retain_frames"] for t in turns] == [expected_retain, 0]
+    assert [t["encoder_valid_frames"] for t in turns] == [48, expected_retain + 1]
+    assert [t["llm_draft_frames"] for t in turns] == [48 - expected_retain, expected_retain + 1]
+    assert model.committed_audio_frames == [48 - expected_retain, expected_retain + 1]
+    assert [t["committed_audio_frames"] for t in turns] == [t["llm_draft_frames"] for t in turns]
+    assert [t["llm_repeated_frames"] for t in turns] == [0, 0]
+
+
+def test_pre_decode_zero_retain_matches_no_retain_draft_lengths():
+    class NoBoundaryProbe:
+        def predict_probs(self, raw):
+            z = torch.zeros((1, raw.shape[1]))
+            return z, z, z
+
+    wav = np.zeros(15360 + 320, dtype=np.float32)
+    baseline = _FakeStreamingModel()
+    candidate = _FakeStreamingModel()
+    _, base_turns = stream_single_utterance(
+        baseline, wav, utt_id="zero", tgt_lang="zh", policy="no_retain", chunk_ms=960,
+        enable_external_tail_truncation=False, probe=NoBoundaryProbe())
+    _, pre_turns = stream_single_utterance(
+        candidate, wav, utt_id="prezero", tgt_lang="zh", policy="pre_decode_c2", chunk_ms=960,
+        enable_external_tail_truncation=False, probe=NoBoundaryProbe())
+    assert [t["planned_retain_frames"] for t in pre_turns] == [0, 0]
+    assert [t["llm_draft_frames"] for t in pre_turns] == [t["num_audio_frames_in_turn"] for t in base_turns]
+    assert [t["committed_audio_frames"] for t in pre_turns] == [t["committed_audio_frames"] for t in base_turns]
 
 
 def test_repeated_input_matches_fixed_budget_and_commits_all_audio():
@@ -299,6 +376,7 @@ def test_stage0_and_stage1_full_e2e_pipeline(tmp_path: Path) -> None:
             {
                 "id": f"utt_{idx}",
                 "wav_path": str(wav_p),
+                "natural_end": idx == 0,
                 "source_text": "neural machine translation works well",
                 "target_text": "abcdef",
                 "words": [
@@ -624,8 +702,218 @@ def test_evaluator_rejects_xcomet_score_count_mismatch(tmp_path: Path, monkeypat
         )
 
 
+def test_readonly_alignment_rows_with_real_qwen3_cache():
+    from stage01.alignatt_diagnostic import AlignmentRows
+
+    model = _build_tiny_backbone()
+    state = model.init_streaming_state("zh")
+    columns = []
+    for turn in range(2):
+        _, emb = model.encode_speech_with_raw_states(
+            context_wav=np.zeros((turn + 1) * 3200, dtype=np.float32), cur_samples=3200,
+        )
+        before = state.past_key_values.get_seq_length()
+        plain = model.draft_turn(state, emb, max_new_tokens=3, is_final_turn=bool(turn))
+        observer = AlignmentRows(model.llm.config)
+        observer.check = True
+        trial = model.draft_turn(state, emb, observer=observer, max_new_tokens=3, is_final_turn=bool(turn))
+        assert trial.draft_token_ids == plain.draft_token_ids and trial.stop_reason == plain.stop_reason
+        assert state.past_key_values.get_seq_length() == before
+        columns.extend(range(*observer.audio))
+        probs, info = observer.finish(len(trial.draft_token_ids), columns)
+        assert probs.shape == (8, len(trial.draft_token_ids) + 1, len(columns))
+        assert info["ref_error"] < 1e-6 and info["sum_error"] < 1e-6
+        model.commit_turn(state, emb, trial.draft_token_ids, keep_audio_frames=emb.shape[1],
+                          is_final_turn=bool(turn))
+        assert state.turn_spans[-1].audio_span == observer.audio
+        assert state.turn_spans[-1].text_span[0] == info["positions"][0] + 1
+
+
+class _SemanticStreamingModel(_FakeStreamingModel):
+    def __init__(self):
+        super().__init__()
+        self.tokenizer = SimpleNamespace(decode=lambda ids, **kwargs: "译文"[:len(ids)])
+
+    def draft_turn(self, state, adapted_speech_embeds, *, source_frame_start=None, **kwargs):
+        n = int(adapted_speech_embeds.shape[1])
+        rows = torch.zeros((2,n),dtype=torch.float32)
+        if n:
+            rows[0,min(4,n-1)] = 1.0
+            rows[1,max(0,n-4):] = 1.0/min(4, n)
+        maps = [dict(column_start=0,column_end=n,
+                     source_start_frame=source_frame_start,
+                     source_end_frame=None if source_frame_start is None else source_frame_start+n,
+                     turn_index=0,version=0)] if n else []
+        return SimpleNamespace(
+            draft_token_ids=[7,8],draft_token_probs=[.95,.95],
+            draft_text="译文",stop_reason=SimpleNamespace(value="max_tokens"),
+            draft_to_audio_attn=rows,num_audio_frames_in_turn=n,
+            first_step_stop_prob=.125,sampling_temperature=0.0,
+            draft_to_audio_readback=rows,per_head_readback=torch.stack([rows,rows]),
+            audio_column_map=maps,observer_abstain=False,
+        )
+
+
+@pytest.mark.parametrize("policy,truncate", [
+    ("semantic_only",False),("sync_holdback_no_trunc",False),("sync_rollback_full",True),
+])
+def test_semantic_policies_keep_s_d_k_and_audit_prefix(policy,truncate):
+    from stage01.run_stage1_streaming import stream_single_utterance
+
+    _, turns = stream_single_utterance(
+        _SemanticStreamingModel(),np.zeros(15360+320,dtype=np.float32),
+        utt_id=policy,tgt_lang="zh",policy=policy,chunk_ms=960,
+        probe=_TailTruncationProbe(),observer=object(),
+        enable_external_tail_truncation=truncate,
+    )
+    first=turns[0]
+    import json
+    json.dumps(turns, allow_nan=False)
+    assert first["encoder_valid_frames"] == 48
+    assert first["llm_draft_frames"] == first["encoder_valid_frames"]
+    assert first["committed_audio_frames"] == first["encoder_valid_frames"]-first["planned_retain_frames"]
+    assert first["keep_audio_frames"] == first["committed_audio_frames"]
+    assert first["first_step_stop_prob"] == .125 and first["sampling_temperature"] == 0
+    state=first["coverage_state"]
+    assert state["semantic_status"] == "UNKNOWN"
+    assert state["coverage_update"]["committed_token_count"] == len(first["accepted_prefix"])
+    assert first["truncated_suffix"] == first["raw_draft_ids"][len(first["accepted_prefix"]):]
+    if policy == "semantic_only":
+        assert state["a_frames"] == 0
+    if policy == "sync_rollback_full":
+        assert first["external_rule_truncated"]
+    if policy == "sync_holdback_no_trunc":
+        assert not first["external_rule_truncated"]
+    assert turns[-1]["is_final_turn"] and turns[-1]["planned_retain_frames"] == 0
+
+
+def test_semantic_full_policy_falls_back_when_readback_abstains():
+    from stage01.run_stage1_streaming import stream_single_utterance
+
+    class AbstainingModel(_SemanticStreamingModel):
+        def draft_turn(self,*args,**kwargs):
+            row=super().draft_turn(*args,**kwargs)
+            row.draft_to_audio_attn=None
+            row.draft_to_audio_readback=None
+            row.per_head_readback=None
+            row.audio_column_map=[]
+            row.observer_abstain=True
+            return row
+
+    _, turns = stream_single_utterance(
+        AbstainingModel(),np.zeros(15360+320,dtype=np.float32),
+        utt_id="abstain",tgt_lang="zh",policy="sync_rollback_full",chunk_ms=960,
+        probe=_TailTruncationProbe(),observer=object(),enable_external_tail_truncation=True,
+    )
+    first=turns[0]
+    import json
+    json.dumps(turns, allow_nan=False)
+    assert first["coverage_state"]["coverage_update"]["observer_abstain"]
+    assert first["accepted_prefix"] == first["raw_draft"]
+    assert not first["truncated_suffix"]
+
+
+def test_draft_turn_exposes_prefill_stop_prob_without_an_extra_forward():
+    from proposed_modules.fast_doa_observer import FastDOAObserver
+
+    model=_build_tiny_backbone()
+    state=model.init_streaming_state("zh")
+    calls=[]
+    original=model.llm.forward
+    def counted(*args,**kwargs):
+        output=original(*args,**kwargs)
+        calls.append(output)
+        return output
+    model.llm.forward=counted
+    observer=FastDOAObserver([(0,0)])
+    result=model.draft_turn(state,torch.zeros((1,4,64)),observer=observer,
+                            max_new_tokens=2,source_frame_start=100)
+    expected=torch.softmax(calls[0].logits[:,-1,:].float(),dim=-1)[
+        0,list(model._stop_token_ids)].sum()
+    assert result.first_step_stop_prob == pytest.approx(float(expected))
+    assert len(calls) == len(result.draft_token_ids)+1
+    assert result.sampling_temperature == 0
+    assert result.draft_to_audio_readback.shape[0] == len(result.draft_token_ids)
+    assert result.audio_column_map[0]["source_start_frame"] == 100
+    assert result.audio_column_map[0]["source_end_frame"] == 104
+
+
+def test_no_observer_preserves_first_stop_probability():
+    from proposed_modules.fast_doa_observer import FastDOAObserver
+    model = _build_tiny_backbone()
+    state = model.init_streaming_state("zh")
+    speech = torch.zeros((1, 4, 64))
+    observed = model.draft_turn(state, speech, observer=FastDOAObserver([(0, 0)]),
+                                max_new_tokens=2, source_frame_start=0)
+    plain = model.draft_turn(state, speech, max_new_tokens=2)
+    assert plain.first_step_stop_prob > 0
+    assert plain.first_step_stop_prob == pytest.approx(observed.first_step_stop_prob)
+
+
+def test_fold_and_measured_quota_cli_receipts(tmp_path, monkeypatch):
+    """The CLI loads a synthetic signed manifest. Only model weights are substituted."""
+    from hashlib import sha256
+    from stage01 import run_stage1_streaming as runner
+    from stage01.ddev_review import fixed_schedules, fit_commit_folds
+
+    def save(name, data):
+        path = tmp_path/name
+        path.write_text(json.dumps(data))
+        return str(path), sha256(path.read_bytes()).hexdigest()
+
+    folds = {str(i): i % 5 for i in range(40)}
+    cal = fit_commit_folds(folds, {t: [] for t in folds})
+    wav = tmp_path/"speech.wav"
+    sf.write(wav, np.zeros(2*15360), 16000)
+    manifest, digest = save("sample.jsonl", dict(id="s", talk="0", wav_path=str(wav), samples=30720, natural_end=True))
+    probe, probe_hash = save("test.pt", {})
+    _, checkpoint_hash = save("checkpoint.json", {})
+    path, pin = save("example.json", dict(
+        folds=folds, fold_calibration=cal, head_group="Legacy-K8", empty_turn_policy="E0",
+        chunk_frames=48, max_tail_frames=35, inputs=dict(candidate=digest,
+        short_window_step500=checkpoint_hash, c2_weights=probe_hash)))
+    common = ["run", "--manifest-jsonl", manifest, "--whisper-path", "tiny", "--qwen-path", "tiny",
+              "--simulsense-dir", "tiny", "--tgt-lang", "zh", "--device", "cpu", "--chunk-ms", "960",
+              "--explicit-end-of-speech", "--whisper-do-normalize", "--whisper-left-context-ms", "15000",
+              "--joint-sft-checkpoint", str(tmp_path), "--frozen-protocol-json", path,
+              "--protocol-sha256", pin]
+    monkeypatch.setattr(runner.WhisperQwenSTModel, "from_simulsense_dir",
+                        lambda **kwargs: _SemanticStreamingModel())
+    monkeypatch.setattr(runner, "load_probe_checkpoint", lambda *args: _TailTruncationProbe())
+    receipts = {}
+    for arm in ("probe_only", "semantic_only", "sync_holdback_no_trunc", "sync_rollback_full"):
+        dest = tmp_path/arm
+        monkeypatch.setattr(sys, "argv", common + ["--policy", arm, "--output-dir", str(dest),
+                                                 "--probe-ckpt", probe])
+        runner.main()
+        info = json.loads((dest/"run_summary.json").read_text())
+        assert info["frozen_protocol_sha256"] == pin
+        assert info["ddev_parameter_receipts"]["s"]["high"] > 1
+        assert info["uncalibrated_default_fallback_count"] == 1
+        rows = [json.loads(line) for line in (dest/"turn_audit.jsonl").read_text().splitlines()]
+        receipts[arm] = {"s": rows}
+        if arm == "sync_rollback_full":
+            assert rows[0]["accepted_text"] == "译" and rows[0]["raw_draft_text"] == "译文"
+    schedules = fixed_schedules(receipts, {"s": "group"})
+    schedule, schedule_hash = save("schedules.json", schedules)
+    for arm in receipts:
+        dest = tmp_path/("fixed_"+arm)
+        monkeypatch.setattr(sys, "argv", common + ["--policy", "fixed_holdback", "--output-dir", str(dest),
+                          "--fixed-schedules-json", schedule, "--fixed-schedule-arm", arm,
+                          "--fixed-schedules-sha256", schedule_hash])
+        runner.main()
+        info = json.loads((dest/"run_summary.json").read_text())
+        assert info["fixed_schedule_sha256"] == schedule_hash
+        assert info["fixed_schedule_name"] == "Fixed@" + arm
+        assert info["total_planned_old_frames"] == info["final_turn_received_old_frames"]
+        assert info["total_actual_resubmitted_old_frames"] == receipts[arm]["s"][1]["actual_resubmitted_old_frames"]
+
+
 @pytest.mark.parametrize("policy", ["probe_only", "pre_decode_c2", "repeated_input_c2"])
-def test_adaptive_carry_and_drain(policy):
+def test_adaptive_carry_and_drain(policy, monkeypatch):
+    import stage01.run_stage1_streaming as streaming
+
+    monkeypatch.setattr(streaming, "acoustic_plan", lambda *_: pytest.fail("legacy plan reused"))
     requests = iter([0, 35, 23])
 
     def predict(p):
@@ -646,13 +934,38 @@ def test_adaptive_carry_and_drain(policy):
     assert model.committed_audio_frames == (full if policy == "repeated_input_c2" else kept)
 
 
+@pytest.mark.parametrize("policy", ["sync_holdback_no_trunc", "sync_rollback_full", "selective_retain"])
+def test_adaptive_without_ch1_prescreen(policy):
+    class CleanProbe:
+        def predict_probs(self, raw):
+            z = torch.zeros(1, raw.shape[1])
+            return z, z, torch.ones_like(z)
+
+    requests = iter([23])
+    _, turns = stream_single_utterance(
+        _SemanticStreamingModel(), np.zeros(15360 + 320, dtype=np.float32),
+        utt_id="adaptive", tgt_lang="zh", policy=policy, chunk_ms=960,
+        probe=CleanProbe(), observer=object(), enable_external_tail_truncation=policy == "sync_rollback_full",
+        acoustic_detector=SimpleNamespace(mode="balanced", predict=lambda _: [next(requests)]))
+    first, last = turns
+    assert not first["cut_in_unfinished_word"] and first["adaptive_active"]
+    assert first["a_frames"] == first["adaptive_requested_frames"] == 23
+    assert last["actual_resubmitted_old_frames"] == first["R_frames"]
+    if policy == "selective_retain":
+        # The existing high-confidence anticipation rule can release this tail.
+        assert first["R_frames"] == 0
+    else:
+        assert first["R_frames"] >= 23
+    assert last["R_frames"] == last["adaptive_requested_frames"] == 0
+
+
 def test_adaptive_cli_defaults_and_controls(monkeypatch, tmp_path):
     import stage01.run_stage1_streaming as streaming
 
     path = tmp_path / "probe.pt"
     path.write_bytes(b"fixture")
-    args = SimpleNamespace(policy="probe_only", acoustic_mode=None,
-                           acoustic_model_dir=tmp_path, chunk_ms=None, disable_external_truncation=False,
+    args = SimpleNamespace(policy="probe_only", frozen_protocol_json="", acoustic_mode=None,
+                           acoustic_model_dir=tmp_path, chunk_ms=None, probe_trigger=.5,
                            max_retain_frames=35, probe_ckpt=str(path))
     with pytest.raises(ValueError, match="frozen C2"):
         streaming.configure_acoustics(args)
@@ -660,18 +973,15 @@ def test_adaptive_cli_defaults_and_controls(monkeypatch, tmp_path):
     monkeypatch.setattr(streaming, "AcousticDetector", lambda folder, mode: (folder, mode))
     assert streaming.configure_acoustics(args) == (tmp_path, "balanced") and args.chunk_ms == 960
     args.acoustic_model_dir = None
-    for policy in ("fixed_holdback", "repeated_input", "no_retain"):
+    for policy in ("semantic_only", "fixed_holdback", "mfa_word_holdback", "no_retain"):
         args.policy = policy
         assert streaming.configure_acoustics(args) is None
+    args.policy = "probe_only"
+    args.frozen_protocol_json = "frozen"
+    assert streaming.configure_acoustics(args) is None
     args.acoustic_mode = "balanced"
-    args.disable_external_truncation = True
-    with pytest.raises(ValueError, match="Fixed controls"):
+    with pytest.raises(ValueError, match="unfrozen"):
         streaming.configure_acoustics(args)
-    args.policy = "selective_retain"
-    args.acoustic_mode = "legacy"
-    args.chunk_ms = None
-    assert streaming.configure_acoustics(args) is None and args.chunk_ms == 1000
-
 
 def test_adaptive_selective_protects_tail_without_anticipation():
     class QuietDraft(_FakeStreamingModel):
@@ -683,55 +993,245 @@ def test_adaptive_selective_protects_tail_without_anticipation():
 
     _, turns = stream_single_utterance(
         QuietDraft(), np.zeros(15360 + 320, dtype=np.float32), utt_id="tail", tgt_lang="zh",
-        policy="selective_retain", chunk_ms=960, enable_external_tail_truncation=False,
-        probe=_TailTruncationProbe(), observer=object(),
+        policy="selective_retain", chunk_ms=960, probe=_TailTruncationProbe(), observer=object(),
         acoustic_detector=SimpleNamespace(mode="balanced", predict=lambda _: [23]))
     assert turns[0]["R_frames"] == turns[1]["actual_resubmitted_old_frames"] == 23
 
 
-@pytest.mark.parametrize("policy,retained", [
-    ("no_retain", 0), ("fixed_holdback", 8), ("repeated_input", 8), ("selective_retain", 23),
-])
-def test_adaptive_shared_text_boundary_preserves_control_budgets(policy, retained):
-    class CleanProbe:
-        def predict_probs(self, raw):
-            z = torch.zeros(1, raw.shape[1])
-            return z, z, torch.ones_like(z)
+class _EmptyTurns(_FakeStreamingModel):
+    def __init__(self, empty):
+        super().__init__()
+        self.empty = empty
+        self.tokenizer = SimpleNamespace(decode=lambda ids, **kw: "译" if ids else "")
+        self.starts = []
 
-    requests = iter([23])
+    def init_streaming_state(self, lang):
+        return SimpleNamespace(turn_index=0)
+
+    def encode_speech_with_raw_states(self, context_wav, cur_samples):
+        # Encode absolute frame numbers to detect dropped, permuted and duplicate audio.
+        frames = torch.tensor(context_wav[-cur_samples::320]).reshape(1, -1, 1)
+        return frames, frames
+
+    def draft_turn(self, state, adapted_speech_embeds, source_frame_start, **kwargs):
+        i = len(self.starts)
+        self.starts.append(source_frame_start)
+        assert state.turn_index == i
+        assert adapted_speech_embeds[0, :, 0].tolist() == list(
+            range(source_frame_start, source_frame_start + adapted_speech_embeds.shape[1]))
+        out = super().draft_turn(state, adapted_speech_embeds)
+        if i in self.empty:
+            out.draft_token_ids = []
+            out.draft_token_probs = []
+            out.stop_reason.value = "eos"
+        return out
+
+    def commit_turn(self, state, **kwargs):
+        super().commit_turn(**kwargs)
+        state.turn_index += 1
+
+
+def test_defer_empty_defaults_on_for_new_runs_and_off_for_frozen_runs():
+    from stage01.run_stage1_streaming import _defer_empty_default
+
+    assert _defer_empty_default(None) is True
+    assert _defer_empty_default(None, frozen=True) is False
+    assert _defer_empty_default(False) is False
+    assert _defer_empty_default(True, frozen=True) is True
+
+
+def test_empty_carries_prior_tail_and_consecutive_chunks_once():
+    model = _EmptyTurns({1, 2})
+    wav = np.repeat(np.arange(4*48+3, dtype=np.float32), 320)
+    inst, turns = stream_single_utterance(
+        model, wav, utt_id="carry", tgt_lang="zh", policy="probe_only", chunk_ms=960,
+        probe=_TailTruncationProbe(),
+        acoustic_detector=SimpleNamespace(mode="balanced", predict=lambda p: [10]))
+    assert model.starts == [0, 38, 38, 38, 182]
+    assert model.committed_audio_frames == [38, 144, 13]
+    assert [t["deferred_empty_frames"] for t in turns] == [0, 58, 106, 0, 0]
+    assert [t["R_frames"] for t in turns] == [10, 58, 106, 10, 0]
+    assert [t["actual_resubmitted_old_frames"] for t in turns] == [0, 10, 58, 106, 10]
+    assert [t["policy_retain_frames"] for t in turns] == [10, 10, 10, 10, 0]
+    assert inst["delays"] == [960, 3840, 3900]
+
+
+def test_fixed_empty_is_separate_from_legacy_fixed():
+    wav = np.repeat(np.arange(98, dtype=np.float32), 320)
+    for mode, expected in [(None, [20, 20, 0]), (False, [20, 20, 0]), (True, [48, 96, 0])]:
+        model = _EmptyTurns({0, 1})
+        _, turns = stream_single_utterance(
+            model, wav, utt_id="fixed", tgt_lang="zh", policy="fixed_holdback",
+            chunk_ms=960, fixed_quotas=[20, 20], defer_empty=mode)
+        assert [t["R_frames"] for t in turns] == expected
+        assert sum(model.committed_audio_frames) == 98
+        if mode:
+            assert model.committed_audio_frames == [98]
+            assert turns[-1]["actual_resubmitted_old_frames"] == 96
+
+
+def test_new_fixed_run_defers_without_explicit_quotas():
+    model = _EmptyTurns({0})
+    wav = np.repeat(np.arange(96, dtype=np.float32), 320)
     _, turns = stream_single_utterance(
-        _TailTruncationModel(), np.zeros(15360 + 320, dtype=np.float32),
-        utt_id="adaptive", tgt_lang="zh", policy=policy, chunk_ms=960,
-        probe=CleanProbe(), observer=object(), fixed_mean_frames=8,
-        acoustic_detector=SimpleNamespace(mode="balanced", predict=lambda _: [next(requests)]))
+        model, wav, utt_id="new", tgt_lang="zh", policy="fixed_holdback",
+        chunk_ms=960, fixed_mean_frames=18)
+    assert model.committed_audio_frames == [96]
+    assert turns[0]["policy_retain_frames"] == 18
+    assert turns[0]["R_frames"] == turns[1]["actual_resubmitted_old_frames"] == 48
+
+
+def test_full_truncation_defers_even_with_a_nonempty_draft(monkeypatch):
+    import stage01.run_stage1_streaming as streaming
+    original = streaming.coordinate_semantic_turn
+
+    def reject_first(*args, **kwargs):
+        result = original(*args, **kwargs)
+        if not kwargs["final"]:
+            result.update(accepted_prefix=[], truncated_suffix=list(kwargs["draft_ids"]))
+        return result
+
+    monkeypatch.setattr(streaming, "coordinate_semantic_turn", reject_first)
+    model = _SemanticStreamingModel()
+    _, turns = stream_single_utterance(
+        model, np.zeros(15360+320, dtype=np.float32), utt_id="reject", tgt_lang="zh",
+        policy="sync_rollback_v2", chunk_ms=960, probe=_TailTruncationProbe(),
+        observer=object(), enable_external_tail_truncation=True,
+        acoustic_detector=SimpleNamespace(mode="balanced", predict=lambda _: [8]))
     first, last = turns
-    assert not first["cut_in_unfinished_word"] and first["adaptive_active"]
-    assert first["adaptive_requested_frames"] == 23
-    assert first["accepted_tokens"] == 1 and first["external_rule_truncated"]
-    assert last["actual_resubmitted_old_frames"] == first["R_frames"]
-    if policy == "selective_retain":
-        assert first["R_frames"] >= retained
-    else:
-        assert first["R_frames"] == retained
-    assert last["R_frames"] == last["adaptive_requested_frames"] == 0
+    assert first["all_draft_truncated"] and not first["immediate_eos_wait"]
+    assert first["coverage_state"]["R_frames"] == first["R_frames"] == 48
+    assert first["keep_audio_frames"] == first["consumed_audio_frontier"] == 0
+    assert last["actual_resubmitted_old_frames"] == 48 and last["R_frames"] == 0
+    assert model.committed_audio_frames == [49]
 
 
-def test_adaptive_tiny_backbone_receives_odd_tail_at_cropped_end(tmp_path):
-    from proposed_modules.word_completeness_probe import WordCompletenessProbe
+def test_continuous_empty_over_whisper_window():
+    model = _EmptyTurns(set(range(32)))
+    wav = np.repeat(np.arange(32*48+1, dtype=np.float32), 320)
+    _, turns = stream_single_utterance(
+        model, wav, utt_id="long", tgt_lang="zh", policy="fixed_holdback",
+        chunk_ms=960, fixed_mean_frames=20, defer_empty=True)
+    assert model.starts == [0]*33
+    assert model.committed_audio_frames == [1537]
+    assert turns[-1]["actual_resubmitted_old_frames"] == 1536
+    assert turns[-1]["R_frames"] == 0
 
+
+@pytest.mark.parametrize("natural_end", [True, False])
+def test_final_empty_drains_without_writing_an_empty_turn(natural_end):
+    model = _EmptyTurns({0, 1})
+    wav = np.repeat(np.arange(51, dtype=np.float32), 320)
+    inst, turns = stream_single_utterance(
+        model, wav, utt_id="end", tgt_lang="zh", policy="fixed_holdback",
+        chunk_ms=960, fixed_mean_frames=20, defer_empty=True, natural_end=natural_end)
+    assert not model.committed_audio_frames
+    assert turns[-1]["drained_empty_frames"] == 51
+    assert turns[-1]["actual_resubmitted_old_frames"] == 48
+    assert turns[-1]["R_frames"] == turns[-1]["keep_audio_frames"] == 0
+    assert inst["prediction"] == "" and not inst["delays"]
+
+
+@pytest.mark.parametrize("active,expected", [(True, [2, 3]), (False, [])])
+def test_empty_speech_guard_and_reset(active, expected):
+    class Activity:
+        def predict_probs(self, raw):
+            activity = torch.full((1, raw.shape[1]), float(active))
+            return activity, activity, activity
+
+    class Model(_EmptyTurns):
+        def draft_turn(self, *args, recover_empty=False, **kwargs):
+            if recover_empty:
+                calls.append(len(self.starts))
+            return super().draft_turn(*args, **kwargs)
+
+    calls = []
+    model = Model({0, 1, 2, 4, 5})
+    wav = np.repeat(np.arange(7*48, dtype=np.float32), 320)
+    _, ts = stream_single_utterance(model, wav, utt_id="gap", tgt_lang="zh", policy="fixed_holdback",
+                                    chunk_ms=960, fixed_mean_frames=0, wait_probe=Activity(),
+                                    empty_wait_turns=2)
+    assert calls == expected
+    assert [t["empty_streak_before"] for t in ts] == [0, 1, 2, 3, 0, 1, 2]
+    assert ts[3]["actual_resubmitted_old_frames"] == 144
+    assert not ts[-1]["recovery_enabled"]
+
+
+@pytest.mark.parametrize("recover,final,margin,expected", [
+    (False, False, .3, []), (True, True, .3, []), (True, False, 1., []), (True, False, .3, [7])])
+def test_first_stop_only_keeps_raw_probability(recover, final, margin, expected):
     model = _build_tiny_backbone()
-    model.explicit_end_of_speech = True
-    path = tmp_path / "crop.wav"
-    sf.write(str(path), np.zeros(15360 + 480, dtype=np.float32), 16000)
-    detector = SimpleNamespace(mode="balanced", digests={}, predict=lambda _: [23])
-    out = tmp_path / "adaptive"
-    summary = run_stage1_dataset(
-        model, [{"id": "crop", "wav_path": str(path), "natural_end": False}],
-        output_dir=out, tgt_lang="zh", policy="probe_only", chunk_ms=960, max_new_tokens=3,
-        probe=WordCompletenessProbe(encoder_dim=32).eval(), acoustic_detector=detector)
-    first, last = map(json.loads, (out / "turn_audit.jsonl").read_text().splitlines())
-    assert summary["acoustic_mode"] == "balanced"
-    assert summary["total_actual_resubmitted_old_frames"] == 23
-    assert last["actual_resubmitted_old_frames"] == first["R_frames"] == 23
-    assert last["llm_draft_frames"] == 25
-    assert last["is_final_turn"] and not last["end_of_speech_prompt"] and last["R_frames"] == 0
+    state = model.init_streaming_state("zh")
+    original = model.llm.forward
+    calls = []
+
+    def forward(*args, **kwargs):
+        output = original(*args, **kwargs)
+        scores = output.logits[:, -1]
+        scores.fill_(-100.)
+        scores[0, 2] = margin
+        scores[0, 7] = 0.
+        calls.append(1)
+        return output
+
+    model.llm.forward = forward
+    out = model.draft_turn(state, torch.zeros((1, 6, 64)), recover_empty=recover,
+                           max_new_tokens=4, is_final_turn=final, recovery_stop_ceiling=.60)
+    assert out.draft_token_ids == expected
+    assert out.initial_stop_overridden == bool(expected)
+    assert len(calls) == 1 + len(expected)
+    assert out.first_step_stop_prob == pytest.approx(1 / (1 + np.exp(-margin)))
+    if expected:
+        assert out.draft_token_probs[0] == pytest.approx(1 / (1 + np.exp(margin)))
+
+
+def test_recovery_cannot_override_frozen_or_missing_activity():
+    from stage01.run_stage1_streaming import _recovery_thresholds, _wait_limit
+
+    assert _wait_limit(None, False, object(), object(), None) == 0
+    assert _wait_limit(None, True, object(), object(), None) == 4
+    assert _wait_limit(None, True, None, object(), None) == 4
+    assert _recovery_thresholds(.60, .05) == (.60, .05)
+    for stop, candidate in [(1.01, .05), (.60, -0.01), (float("nan"), .05)]:
+        with pytest.raises(ValueError):
+            _recovery_thresholds(stop, candidate)
+    assert _wait_limit(0, True, object(), object(), None) == 0
+    for limit, defer, probe in [(2, False, object()), (2, True, None), (-1, True, object())]:
+        with pytest.raises(ValueError):
+            _wait_limit(limit, defer, None, probe, None)
+
+
+def test_recent_speech_guard_ignores_stale_audio_and_punctuation():
+    class Activity:
+        def predict_probs(self, raw):
+            z = torch.zeros((1, raw.shape[1]))
+            z[0, :8] = 1.
+            return z, z, z
+
+    model = _EmptyTurns({0, 1, 2, 4, 5})
+    model.tokenizer = SimpleNamespace(decode=lambda ids, **kw: "，" if ids else "")
+    wav = np.repeat(np.arange(6*48, dtype=np.float32), 320)
+    _, turns = stream_single_utterance(
+        model, wav, utt_id="stale", tgt_lang="zh", policy="no_retain",
+        chunk_ms=960, wait_probe=Activity(), empty_wait_turns=2)
+    assert turns[2]["recent_active_frames"] == 0
+    assert not turns[2]["recovery_enabled"]
+    assert turns[4]["empty_streak_before"] == 4
+    assert turns[4]["recovery_enabled"]
+    assert not turns[5]["recovery_enabled"]
+
+
+def test_default_wait_lets_three_empty_chunks_pass():
+    class Activity:
+        def predict_probs(self, raw):
+            activity = torch.ones((1, raw.shape[1]))
+            return activity, activity, activity
+
+    model = _EmptyTurns({0, 1, 2, 3})
+    wav = np.repeat(np.arange(6*48, dtype=np.float32), 320)
+    _, turns = stream_single_utterance(
+        model, wav, utt_id="patience", tgt_lang="zh", policy="no_retain",
+        chunk_ms=960, wait_probe=Activity())
+    assert [t["recovery_enabled"] for t in turns] == [False, False, False, False, True, False]
+    assert turns[4]["recovery_stop_ceiling"] == .50
+    assert turns[4]["recovery_candidate_floor"] == .05

@@ -80,7 +80,8 @@ def load_joint_sft_checkpoint(model: Any, path: Path) -> dict:
     config = LoraConfig.from_pretrained(path / "lora")
     if (config.r, config.lora_alpha, config.lora_dropout, config.bias, config.task_type) != (16, 32, 0.0, "none", "CAUSAL_LM") or (
             set(config.target_modules) != set(LORA_TARGETS) or config.modules_to_save
-            or config.rank_pattern or config.alpha_pattern or config.use_dora or config.use_rslora):
+            or getattr(config, "rank_pattern", None) or getattr(config, "alpha_pattern", None)
+            or getattr(config, "use_dora", False) or getattr(config, "use_rslora", False)):
         raise ValueError("Unexpected v2 LoRA configuration")
     llm = get_peft_model(model.llm, config)
     lora = load_file(path / "lora/adapter_model.safetensors")

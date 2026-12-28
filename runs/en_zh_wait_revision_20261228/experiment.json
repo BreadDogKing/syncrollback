@@ -1,0 +1,65 @@
+{
+  "checkpoint": "short_window_step500",
+  "language": "En-Zh",
+  "talks": 40,
+  "chunks_per_arm": 365,
+  "nonfinal_cuts_per_arm": 325,
+  "heads": [
+    [
+      5,
+      4
+    ],
+    [
+      15,
+      11
+    ],
+    [
+      12,
+      24
+    ],
+    [
+      11,
+      10
+    ],
+    [
+      12,
+      25
+    ],
+    [
+      19,
+      27
+    ]
+  ],
+  "balanced": {
+    "weight": 0.5,
+    "threshold": 0.5,
+    "penalty": 80
+  },
+  "chunk_ms": 960,
+  "normal_retain_cap": 35,
+  "activity_frames": 8,
+  "activity_window_frames": 96,
+  "candidate_search_limit": 16,
+  "variants": {
+    "r1": {
+      "wait": 2,
+      "stop_ceiling": 0.95,
+      "candidate_floor": 0.01
+    },
+    "r2": {
+      "wait": 2,
+      "stop_ceiling": 0.6,
+      "candidate_floor": 0.05
+    },
+    "r3": {
+      "wait": 4,
+      "stop_ceiling": 0.5,
+      "candidate_floor": 0.05
+    }
+  },
+  "fixed_control": "Reuse historical per-cut proposals and count actual receipts separately after empty carry.",
+  "bootstrap_draws": 2000,
+  "bootstrap_seed": 20261216,
+  "assessed_on": "Same D_dev used for diagnosis, no held-out validation",
+  "fresh_decode_outputs_per_variant": 320
+}

@@ -1,0 +1,271 @@
+{
+  "resamples": 2000,
+  "seed": 20261216,
+  "talk_count": 38,
+  "contrasts": {
+    "sync_rollback_v1 - sync_rollback_full": {
+      "BLEU_sentence": {
+        "talk_macro_delta": -0.5173052622509813,
+        "bootstrap_ci95": [
+          -2.038827200231297,
+          0.5629259092471096
+        ]
+      },
+      "chrF_sentence": {
+        "talk_macro_delta": -0.6969563811363851,
+        "bootstrap_ci95": [
+          -1.9970429390792368,
+          0.1714199812407625
+        ]
+      },
+      "XCOMET_XL": {
+        "talk_macro_delta": -0.4576414039260463,
+        "bootstrap_ci95": [
+          -2.350078240821236,
+          1.5792530990744889
+        ]
+      },
+      "CU_LAAL": {
+        "talk_macro_delta": -9.52947253233488,
+        "bootstrap_ci95": [
+          -57.07770797491623,
+          34.371751340831864
+        ]
+      },
+      "CA_LAAL": {
+        "talk_macro_delta": -145.6216265813268,
+        "bootstrap_ci95": [
+          -291.55882214598535,
+          -11.346965046423666
+        ]
+      },
+      "RTF": {
+        "talk_macro_delta": -0.07216392867818808,
+        "bootstrap_ci95": [
+          -0.10447389901057323,
+          -0.03994212812479965
+        ]
+      }
+    },
+    "sync_rollback_v2 - sync_rollback_full": {
+      "BLEU_sentence": {
+        "talk_macro_delta": 0.39803790544569867,
+        "bootstrap_ci95": [
+          -0.2874600381486151,
+          1.1338203236107671
+        ]
+      },
+      "chrF_sentence": {
+        "talk_macro_delta": 0.09869945385654366,
+        "bootstrap_ci95": [
+          -0.2726480565415905,
+          0.45260592327382104
+        ]
+      },
+      "XCOMET_XL": {
+        "talk_macro_delta": -0.7720465722836947,
+        "bootstrap_ci95": [
+          -2.2747687681725153,
+          0.6080628147250713
+        ]
+      },
+      "CU_LAAL": {
+        "talk_macro_delta": -57.10763114876819,
+        "bootstrap_ci95": [
+          -142.63239942084965,
+          4.435714962159734
+        ]
+      },
+      "CA_LAAL": {
+        "talk_macro_delta": -130.93055973970573,
+        "bootstrap_ci95": [
+          -283.9731989407274,
+          45.1847087763122
+        ]
+      },
+      "RTF": {
+        "talk_macro_delta": -0.09788311085876701,
+        "bootstrap_ci95": [
+          -0.1368869612288293,
+          -0.05929127652443581
+        ]
+      }
+    },
+    "sync_rollback_v1 - Fixed@sync_rollback_v1": {
+      "BLEU_sentence": {
+        "talk_macro_delta": 0.50251046997481,
+        "bootstrap_ci95": [
+          -1.7938622252166578,
+          2.6470023727395326
+        ]
+      },
+      "chrF_sentence": {
+        "talk_macro_delta": 0.3809217054848457,
+        "bootstrap_ci95": [
+          -1.3935839527301388,
+          2.0095260285024987
+        ]
+      },
+      "XCOMET_XL": {
+        "talk_macro_delta": -2.6398981088086177,
+        "bootstrap_ci95": [
+          -6.844808247528578,
+          1.2662074499224287
+        ]
+      },
+      "CU_LAAL": {
+        "talk_macro_delta": 219.93955483604054,
+        "bootstrap_ci95": [
+          40.98427525371148,
+          437.7755181870702
+        ]
+      },
+      "CA_LAAL": {
+        "talk_macro_delta": 545.2594057335589,
+        "bootstrap_ci95": [
+          338.40480797228224,
+          779.7383372682648
+        ]
+      },
+      "RTF": {
+        "talk_macro_delta": 0.36869183559295776,
+        "bootstrap_ci95": [
+          0.30733067615133725,
+          0.42940352821039496
+        ]
+      }
+    },
+    "sync_rollback_v2 - Fixed@sync_rollback_v2": {
+      "BLEU_sentence": {
+        "talk_macro_delta": 0.8923538108881246,
+        "bootstrap_ci95": [
+          -1.172976688825172,
+          2.6904468048391466
+        ]
+      },
+      "chrF_sentence": {
+        "talk_macro_delta": 0.35760260814368966,
+        "bootstrap_ci95": [
+          -1.361079484957414,
+          1.83953372129624
+        ]
+      },
+      "XCOMET_XL": {
+        "talk_macro_delta": -2.2485725189510144,
+        "bootstrap_ci95": [
+          -6.192046639166381,
+          1.1305834862746686
+        ]
+      },
+      "CU_LAAL": {
+        "talk_macro_delta": 117.84941418462341,
+        "bootstrap_ci95": [
+          -80.6450941026846,
+          334.0166184961529
+        ]
+      },
+      "CA_LAAL": {
+        "talk_macro_delta": 446.0962710097683,
+        "bootstrap_ci95": [
+          258.22814487690243,
+          640.123947882981
+        ]
+      },
+      "RTF": {
+        "talk_macro_delta": 0.2740795621548666,
+        "bootstrap_ci95": [
+          0.22106379250139135,
+          0.3291963944878366
+        ]
+      }
+    },
+    "sync_rollback_v3 - sync_rollback_full": {
+      "BLEU_sentence": {
+        "talk_macro_delta": -0.4472421598746073,
+        "bootstrap_ci95": [
+          -2.119247418041674,
+          0.8562846004546972
+        ]
+      },
+      "chrF_sentence": {
+        "talk_macro_delta": -0.5390404239380845,
+        "bootstrap_ci95": [
+          -1.8169958208990118,
+          0.44681260799792344
+        ]
+      },
+      "XCOMET_XL": {
+        "talk_macro_delta": -0.6717238771288019,
+        "bootstrap_ci95": [
+          -2.68080267074861,
+          0.9814971901084244
+        ]
+      },
+      "CU_LAAL": {
+        "talk_macro_delta": -34.67542454233477,
+        "bootstrap_ci95": [
+          -144.99092077128967,
+          51.2680401770472
+        ]
+      },
+      "CA_LAAL": {
+        "talk_macro_delta": -163.48344743026414,
+        "bootstrap_ci95": [
+          -406.5010698996053,
+          106.19849247329267
+        ]
+      },
+      "RTF": {
+        "talk_macro_delta": -0.2327864229029524,
+        "bootstrap_ci95": [
+          -0.2685166025443459,
+          -0.19666025057447212
+        ]
+      }
+    },
+    "sync_rollback_v3 - Fixed@sync_rollback_v3": {
+      "BLEU_sentence": {
+        "talk_macro_delta": -1.3131480710419758,
+        "bootstrap_ci95": [
+          -4.062832625015677,
+          1.0899612172801125
+        ]
+      },
+      "chrF_sentence": {
+        "talk_macro_delta": -1.6083217301775985,
+        "bootstrap_ci95": [
+          -4.043740294035169,
+          0.4559168993892024
+        ]
+      },
+      "XCOMET_XL": {
+        "talk_macro_delta": -2.2007348506074202,
+        "bootstrap_ci95": [
+          -6.458751227902739,
+          1.4825756455722603
+        ]
+      },
+      "CU_LAAL": {
+        "talk_macro_delta": 79.68575011745227,
+        "bootstrap_ci95": [
+          -139.00292151182356,
+          322.14040940625523
+        ]
+      },
+      "CA_LAAL": {
+        "talk_macro_delta": 425.1192634630783,
+        "bootstrap_ci95": [
+          177.4521219331343,
+          717.7779617464595
+        ]
+      },
+      "RTF": {
+        "talk_macro_delta": 0.1733885960076096,
+        "bootstrap_ci95": [
+          0.11873083200795491,
+          0.23117459058248122
+        ]
+      }
+    }
+  }
+}

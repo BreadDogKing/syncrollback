@@ -120,7 +120,14 @@ def _qwen3_model_raw_kv_forward(
         raw_key_position_embeddings = self.rotary_emb(hidden_states, key_position_ids)
 
     for decoder_layer in self.layers[: self.config.num_hidden_layers]:
-        hidden_states = decoder_layer(
+        call = decoder_layer
+        if getattr(self, "recompute_retain_layers", False) and torch.is_grad_enabled():
+            if past_key_values is not None or use_cache:
+                raise ValueError("Retain recomputation requires cache-free training")
+            from functools import partial
+            from torch.utils.checkpoint import checkpoint
+            call = partial(checkpoint, decoder_layer, use_reentrant=False)
+        hidden_states = call(
             hidden_states,
             attention_mask=causal_mask_mapping[decoder_layer.attention_type],
             position_ids=position_ids,
@@ -196,6 +203,8 @@ def _qwen3_attention_raw_kv_fastdoa_forward(
     # --- SyncRollback Fast-DOA Native SDPA Hook (zero eager fallback) ---
     observer = get_active_fast_doa_observer()
     if observer is not None:
+        if getattr(observer, "capture_causal_mask", False):
+            observer.record_mask(int(self.layer_idx), attention_mask)
         observer.record_rotated_qk(
             layer_idx=int(self.layer_idx),
             query_states=query_states,

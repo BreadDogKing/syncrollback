@@ -294,6 +294,7 @@ def evaluate_probe(
                         p_b[0, :cut_f].cpu(),
                         p_u[0, :cut_f].cpu(),
                         p_a[0, :cut_f].cpu(),
+                        max_subword_holdback_frames=35,
                     )
                     cut40_total += 1
                     if cand.cut_in_unfinished_word:

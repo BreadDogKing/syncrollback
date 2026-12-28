@@ -1,8 +1,14 @@
 # SyncRollback 评审资料包
 
-Stage 1 新声学实验默认使用[自适应声学回看](ADAPTIVE_ACOUSTIC.md)。请先核对冻结 C2 和两份树模型的散列。
+本次集中评审从[汇总索引](REVIEW_CONSOLIDATION_20261228.md)开始。索引列出复现实验、收口问题和历史来源。
 
-**Start here:** [Review guide and results / 评审入口和结果](REVIEW_GUIDE.md). This snapshot includes implementation, reproduction entry points, and aggregate results. It does not include a completed matched-budget comparison; exploratory results do not establish a gain from selective tail re-listening.
+新声学实验默认使用 [冻结 C2 与自适应回看](ADAPTIVE_ACOUSTIC.md)。历史复现使用 `--acoustic-mode legacy`。
+
+**[阶段成果与评审索引](REVIEW_GUIDE.md)** · 2026-12-14 · En→Zh 960 ms
+
+在相同旧音频预算下，因果 Probe 比固定留尾多完整覆盖 172 个跨块词切点（392/522 对 220/522）。静音误留率 6.74% 超过 5% 上限，独立翻译诊断也未显示稳定的按时补译收益。建议暂缓 `pilot_200`，保持 `confirm50` 封存。
+
+[三线汇总](runs/en_zh_960ms_3track_20261214_r1/REPORT.md) · [因果 Probe 结果](runs/en_zh_960ms_3track_20261214_r1/PROBE_TABLES.md) · [MFA 三臂](runs/en_zh_960ms_3track_20261214_r1/MFA_REPORT.md) · [同卡计时](runs/en_zh_960ms_3track_20261214_r1/ABBA.md) · [AlignAtt 诊断](runs/en_zh_960ms_alignatt_20261214_r1/REPORT.md)
 
 下面四项是方法设计和代码覆盖的反例，不是正式数据集上的效果结论：
 
@@ -40,9 +46,9 @@ bash scripts/02_run_stage0_probe_and_heads.sh
 # 4. 门禁通过后再执行 Stage 1：四路使用同语向的探针、对齐头和外部截断规则。
 #    repeated_input / fixed_holdback 以同语向 selective_retain 的实际重递交量为目标，
 #    运行后仍需核对实际预算，再解释 OmniSTEval + XCOMET 对比结果。
-# 新实验需另备冻结 C2 及推理树，Stage 0 新训练的 probe.pt 用于旧协议。
+# 新实验需另备冻结 C2 及推理树。旧协议使用 Stage 0 新训练的探针。
 PROBE_CKPT="$C2" ACOUSTIC_MODEL_DIR="$TREES" bash scripts/03_run_stage1_compare.sh
-# 复现原四臂实验时使用 ACOUSTIC_MODE=legacy bash scripts/03_run_stage1_compare.sh
+# 复现原四臂实验可显式选择 ACOUSTIC_MODE=legacy
 ```
 
 ### 核心新增目录与文件
