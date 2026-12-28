@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 
 from stage01.paired_safety import (MANIFEST, POLICY, STEP0, audit, check_turns, exhausted, publish,
-                                   require, sha256, source_cases)
+                                   monitor_identity, require, sha256, source_cases)
 
 
 def run(args):
@@ -44,6 +44,9 @@ def evaluate(args, cases, folder, arm, step, checkpoint, digest):
     model.eval().requires_grad_(False)
     if arm == "base":
         check_initial(model)
+    else:
+        require(checkpoint.resolve() == (root/arm/f"step_{step}").resolve(), "Wrong monitor directory")
+        before = monitor_identity(root, arm, step, digest, model)
     path = folder/f"{name}.turns"
     evidence = {}
     with torch.inference_mode(), path.open("x", encoding="utf-8", buffering=1) as stream:
@@ -63,6 +66,10 @@ def evaluate(args, cases, folder, arm, step, checkpoint, digest):
         check_initial(model)
     report = dict(arm=arm, step=step, manifest=MANIFEST, approval=approval, checkpoint=digest,
                   policy=POLICY, cases=evidence, trajectory_sha=sha256(path))
+    if arm != "base":
+        after = monitor_identity(root, arm, step, digest, model)
+        require(before == after, "Monitor changed during evaluation")
+        report.update(monitor_before=before, monitor_after=after)
     check_turns(root, path, report)
     require(source_cases(root, approval) == cases, "Source review changed")
     require(sha256(checkpoint/"checkpoint.json") == digest, "Checkpoint changed during evaluation")

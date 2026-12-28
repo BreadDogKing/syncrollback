@@ -44,7 +44,11 @@ def reports(folder, approval, arm, step, ck, early=0):
                       accepted_text="x")), file=stream)
     cases = {k: dict(body=[True]*3, cap=[False]*3, first_complete=1, early=i < early,
                      natural_end=True, wrong=False) for i, k in enumerate(KEYS)}
-    return ps.publish(folder/(name+".json"), dict(arm=arm, step=step, checkpoint=ck, policy=ps.POLICY,
+    identity = {}
+    if arm != "base":
+        observed = ps.monitor_identity(folder.parent, arm, step, ck)
+        identity = dict(monitor_before=observed, monitor_after=observed)
+    return ps.publish(folder/(name+".json"), dict(**identity, arm=arm, step=step, checkpoint=ck, policy=ps.POLICY,
                       manifest=ps.MANIFEST, approval=approval, trajectory_sha=ps.sha256(turns), cases=cases))
 
 
@@ -61,7 +65,11 @@ def checkpoints(root, step):
         path = root/arm/f"step_{step}"
         (path/"lora").mkdir(parents=True)
         for file in ps.FILES:
-            (path/file).write_text(arm+str(step))
+            if file.endswith(".safetensors"):
+                from safetensors.torch import save_file
+                save_file({"weight": torch.tensor([step])}, path/file)
+            else:
+                (path/file).write_text(arm+str(step))
         ps.publish(path/"checkpoint.json", dict(optimizer_step=step, train_manifest_sha256=ps.CONTROL,
                    files_sha256={f: ps.sha256(path/f) for f in ps.FILES}))
 
@@ -440,3 +448,66 @@ def test_baseline_requires_approved_source_before_model_access(tmp_path, monkeyp
     with pytest.raises(ValueError, match="Fewer than 18"):
         run(SimpleNamespace(root=tmp_path, approval_sha=approval))
     assert not list(tmp_path.glob("baseline*"))
+
+
+def test_monitor_binds_loaded_groups_and_score(tmp_path, monkeypatch):
+    from proposed_modules.joint_sft_checkpoint import PROTOCOL, save_joint_sft_checkpoint
+    from stage01.retain_sft import RetainLoRA
+    from test_stage01_pipeline_e2e import _build_tiny_backbone
+
+    approval = panel(tmp_path, monkeypatch)
+    cases = ps.source_cases(tmp_path, approval)
+    reports(tmp_path, approval, "base", 0, ps.STEP0)
+    base, _ = ps.read(tmp_path/"baseline.json")
+    assert "monitor_before" not in base
+    assert ps.score(base, cases, approval, "base", 0, ps.STEP0)["wrong"] == 0
+
+    model = _build_tiny_backbone()
+    for key, value in PROTOCOL.items():
+        setattr(model, key, value)
+    RetainLoRA(model, rank=16, joint_adapter=True)
+    model.eval().requires_grad_(False)
+    initial = {k: v["sha256"] for k, v in ps._fingerprints(model).items()}
+    monkeypatch.setattr(ps, "INITIAL", initial)
+    groups = dict(merged_qwen=next(p for n, p in model.llm.named_parameters() if ".lora_" not in n),
+                  whisper=next(model.speech_encoder.parameters()),
+                  speech_adapter=next(model.speech_adapter.parameters()),
+                  new_lora=next(p for n, p in model.llm.named_parameters() if ".lora_" in n))
+    # An updated adapter is legitimate only for its own ready checkpoint.
+    for key in ("new_lora", "speech_adapter"):
+        groups[key].add_(1)
+    folder = tmp_path/"gate_64"
+    folder.mkdir()
+    for arm in ps.ARMS:
+        (tmp_path/arm).mkdir()
+        save_joint_sft_checkpoint(model, tmp_path/arm/"step_64", step=64, manifest_sha256=ps.CONTROL)
+        ck = ps.snapshot(tmp_path, arm, 64)
+        ps.publish(folder/f"{arm}.ready", dict(step=64, arm=arm, checkpoint=ck, nonce=PIN))
+        observed = ps.monitor_identity(tmp_path, arm, 64, ck, model)
+        reports(folder, approval, arm, 64, ck)
+        report, _ = ps.read(folder/f"{arm}.json")
+        assert observed == report["monitor_before"] == report["monitor_after"]
+        def check():
+            return ps.score(report, cases, approval, arm, 64, ck, root=tmp_path)
+        assert check()["wrong"] == 0
+        for name, tensor in groups.items():
+            orig = tensor.clone()
+            tensor.add_(1)
+            with pytest.raises(ValueError, match="Loaded monitor"):
+                ps.monitor_identity(tmp_path, arm, 64, ck, model)
+            tensor.copy_(orig)
+            with monkeypatch.context() as m:
+                for phase in ("monitor_before", "monitor_after"):
+                    m.setitem(report[phase]["weights"], name, PIN)
+                with pytest.raises(ValueError, match="monitor identity"):
+                    check()
+        for key in ("monitor_before", "monitor_after"):
+            with monkeypatch.context() as m:
+                m.delitem(report, key)
+                with pytest.raises(ValueError, match="monitor identity"):
+                    check()
+        for key in ("code_sha256", "ready_sha256"):
+            with monkeypatch.context() as m:
+                m.setitem(report["monitor_after"], key, PIN)
+                with pytest.raises(ValueError, match="monitor identity"):
+                    check()

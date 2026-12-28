@@ -34,12 +34,19 @@ def _digest(named):
     return {"sha256": digest.hexdigest(), "tensors": count}
 
 
-def _fingerprints(model):
+def _fingerprints(model, *, checkpoint_keys=False):
+    speech = model.speech_adapter.named_parameters()
+    lora = ((n, p) for n, p in model.llm.named_parameters() if ".lora_" in n)
+    if checkpoint_keys:
+        # Match exported PEFT names and safetensors key order. Keep INITIAL unchanged.
+        from peft import get_peft_model_state_dict
+        speech = sorted(model.speech_adapter.state_dict().items())
+        lora = sorted(get_peft_model_state_dict(model.llm, save_embedding_layers=False).items())
     return {
         "merged_qwen": _digest((n, p) for n, p in model.llm.named_parameters() if ".lora_" not in n),
         "whisper": _digest(model.speech_encoder.named_parameters()),
-        "speech_adapter": _digest(model.speech_adapter.named_parameters()),
-        "new_lora": _digest((n, p) for n, p in model.llm.named_parameters() if ".lora_" in n),
+        "speech_adapter": _digest(speech),
+        "new_lora": _digest(lora),
     }
 
 

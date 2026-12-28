@@ -2,8 +2,18 @@
 from pathlib import Path
 from collections import Counter
 from statistics import mean
+import hashlib
 import json
 from measure import ARMS, reach, chars
+
+def verified_case(path):
+    raw = path.read_bytes()
+    matches = [line.split() for line in (path.parent/"log").read_text().splitlines()
+               if line.startswith("CASE_DONE "+path.stem+" ")]
+    if len(matches) != 1 or len(matches[0]) < 4 or matches[0][3] != hashlib.sha256(raw).hexdigest():
+        raise ValueError("Missing, duplicate or mismatched CASE_DONE")
+    return json.loads(raw)
+
 
 def release_rows(raw, meta):
     events={}
@@ -50,7 +60,11 @@ if __name__=='__main__':
     import sys
     root,folder,labels=map(Path,sys.argv[1:])
     meta={i['case']:i for i in map(json.loads,labels.open())}
-    cases={p.stem:release_rows(json.loads(p.read_bytes()),meta[p.stem]) for p in root.glob('rank_*/T*.json')}
+    cases = {}
+    for p in root.glob('rank_*/T*.json'):
+        if p.stem in cases:
+            raise ValueError("Duplicate case")
+        cases[p.stem] = release_rows(verified_case(p), meta[p.stem])
     assert set(cases)==set(meta)
     stats=summarize_events(cases,json.loads((folder/'matches.json').read_bytes()))
     for key,m in stats.items():print(key,m)

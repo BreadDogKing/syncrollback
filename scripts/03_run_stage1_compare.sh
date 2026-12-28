@@ -18,7 +18,7 @@ if [[ "$ACOUSTIC_MODE" == legacy ]]; then
     acoustic_args=(--acoustic-mode legacy)
     wait_args=(--no-defer-empty --empty-wait-turns 0)
 else
-    EMPTY_WAIT_TURNS="${EMPTY_WAIT_TURNS:-4}"
+    EMPTY_WAIT_TURNS="${EMPTY_WAIT_TURNS:-0}"
     wait_args=(--empty-wait-turns "$EMPTY_WAIT_TURNS")
     OUT_ROOT="${OUT_ROOT:-${ROOT_DIR}/outputs/stage1_${ACOUSTIC_MODE}_wait${EMPTY_WAIT_TURNS}}"
     CHUNK_MS="${CHUNK_MS:-960}"

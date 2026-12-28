@@ -32,7 +32,7 @@ def lock(root, approval, arm, step, judgments_sha):
                 "Missing reason or attempted mechanical override")
         report["cases"][key].update(row)
     check_turns(root, folder/f"{name}.turns", report)
-    totals = score(report, cases, approval, arm, step, checkpoint)
+    totals = score(report, cases, approval, arm, step, checkpoint, root=root)
     report.update(judgments_sha256=judgments_sha, unscored_sha256=unscored,
                   semantic_denominator=len(valid), mechanical_denominator=len(cases), totals=totals)
     return totals, publish(folder/f"{name}.json", report)

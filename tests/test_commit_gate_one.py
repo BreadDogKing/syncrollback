@@ -99,3 +99,16 @@ def test_latency_match_never_uses_judgments():
             for k in ("one", "two", "three", "four")}
     result = schedule(rows, "gap")
     assert result["difference"] == 0 and len(result["selected"]) == 4
+
+
+def test_release_audit_checks_case_digest(tmp_path):
+    import hashlib
+    from release_audit import verified_case
+
+    case = tmp_path/"T01.json"
+    case.write_bytes(b"{}")
+    (tmp_path/"log").write_text("CASE_DONE T01 1 "+hashlib.sha256(b"{}").hexdigest()+" 0.1\n")
+    assert verified_case(case) == {}
+    case.write_bytes(b"{ }")
+    with pytest.raises(ValueError, match="CASE_DONE"):
+        verified_case(case)

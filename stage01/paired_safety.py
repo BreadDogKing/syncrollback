@@ -9,7 +9,8 @@ import time
 
 from proposed_modules.joint_sft_checkpoint import FILES, sha256
 from stage01 import direct_safety
-from stage01.paired_preflight import CONTROL, STEP0
+from stage01.paired_preflight import CONTROL, INITIAL, STEP0
+from stage01.verify_fixed18 import _digest, _fingerprints
 from stage01.paired_common import ARMS, require, unique, pin, read, publish, wait_limits
 from stage01.prefix_intake import distinct, validate_declaration
 from stage01.native_batches import MODE, RULE
@@ -105,12 +106,41 @@ def check_turns(root, path, report):
     require(next(turns, None) is None, "Extra turn evidence")
 
 
-def score(report, cases, approval, arm, step, checkpoint):
+def monitor_identity(root, arm, step, checkpoint, model=None):
+    """Bind actual tensors to the frozen backbone and this arrival's export."""
+    from safetensors.torch import load_file
+
+    require(root is not None and arm in ARMS and step in MILESTONES, "Invalid monitor context")
+    ready, ready_sha = read(root/f"gate_{step}"/f"{arm}.ready")
+    require(ready["arm"] == arm and ready["step"] == step
+            and ready["checkpoint"] == checkpoint == snapshot(root, arm, step), "Wrong monitor arrival")
+    folder = root/arm/f"step_{step}"
+    expected = {k: INITIAL[k] for k in ("merged_qwen", "whisper")}
+    for group, name in (("speech_adapter", "speech_adapter.safetensors"),
+                        ("new_lora", "lora/adapter_model.safetensors")):
+        expected[group] = _digest(sorted(load_file(folder/name).items()))["sha256"]
+    weights = expected
+    if model is not None:
+        weights = {k: v["sha256"] for k, v in _fingerprints(model, checkpoint_keys=True).items()}
+        require(weights == expected, "Loaded monitor weights differ from INITIAL or ready checkpoint")
+    code = ("stage01/safety_baseline.py", "stage01/safety_monitor.py", "stage01/safety_report.py",
+            "stage01/paired_safety.py", "stage01/paired_preflight.py", "stage01/verify_fixed18.py",
+            "stage01/run_stage1_streaming.py", "proposed_modules/backbone_simulsense.py",
+            "proposed_modules/joint_sft_checkpoint.py")
+    return dict(ready_sha256=ready_sha, weights=weights,
+                code_sha256={n: sha256(Path(__file__).resolve().parents[1]/n) for n in code})
+
+
+def score(report, cases, approval, arm, step, checkpoint, *, root=None):
     """Use all recordings for mechanical safety and the approved subset for meaning."""
     require(report["approval"] == approval and report["arm"] == arm and report["checkpoint"] == checkpoint
             and type(report["step"]) is int and report["step"] == step and report["manifest"] == MANIFEST
             and report["policy"] == POLICY and report["policy"]["greedy"] is True
             and report["policy"]["external_truncation"] is False, "Wrong evaluation provenance")
+    if arm != "base":
+        expected = monitor_identity(root, arm, step, checkpoint)
+        require(report.get("monitor_before") == expected == report.get("monitor_after"),
+                "Missing or mismatched monitor identity")
     pin(report["trajectory_sha"])
     require(set(report["cases"]) == set(cases) and len(cases) == 21, "Incomplete safety batch")
     totals = dict.fromkeys((*METRICS, "capped"), 0)
@@ -209,7 +239,7 @@ class PairedGate:
             if self.rank == 0:
                 require(row["checkpoint"] == snapshot(self.root, arm, step), "Checkpoint changed")
             report, _ = read(folder/(arm+".json"), decision["scores"][arm])
-            totals.append(score(report, self.cases, self.approval, arm, step, row["checkpoint"]))
+            totals.append(score(report, self.cases, self.approval, arm, step, row["checkpoint"], root=self.root))
             check_turns(self.root, folder/(arm+".turns"), report)
         reasons = stop_reasons(self.base, *totals)
         if reasons:

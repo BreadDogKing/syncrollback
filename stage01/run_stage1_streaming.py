@@ -164,8 +164,7 @@ def _defer_empty_default(override: Optional[bool], *, frozen: bool = False) -> b
 
 def _wait_limit(limit, defer_empty, acoustic_detector, probe, wait_probe):
     if limit is None:
-        limit = 4 if defer_empty and (acoustic_detector is not None or probe is not None
-                                      or wait_probe is not None) else 0
+        limit = 0
     if type(limit) is not int or limit < 0:
         raise ValueError("empty_wait_turns must be a non-negative integer")
     if limit and (not defer_empty or (probe is None and wait_probe is None)):
@@ -237,7 +236,7 @@ def stream_single_utterance(
     probe_trigger: float = 0.5,
     acoustic_detector: Optional[AcousticDetector] = None,
     defer_empty: Optional[bool] = None,
-    empty_wait_turns: Optional[int] = None,
+    empty_wait_turns: Optional[int] = 0,
     wait_probe: Optional[WordCompletenessProbe] = None,
     recovery_stop_ceiling: float = 0.50,
     recovery_candidate_floor: float = 0.05,
@@ -571,11 +570,9 @@ def stream_single_utterance(
                 else len(draft_out.draft_token_ids)
             )
             accepted_ids = draft_out.draft_token_ids[:accepted_count]
-            planned_retain_frames = min(
-                max_retain_frames,
-                fixed_ctrl.next_holdback_frames(current_total_frames=S, is_final=False)
-                if fixed_quotas is None else min(max(0, S - 1), fixed_quotas[turn_idx]),
-            )
+            requested_fixed = (fixed_ctrl.next_holdback_frames(current_total_frames=S, is_final=False)
+                               if fixed_quotas is None else min(max(0, S - 1), fixed_quotas[turn_idx]))
+            planned_retain_frames = min(max_retain_frames, requested_fixed)
             external_rule_truncated = bool(
                 boundary_decision and boundary_decision.external_rule_truncated
             )
@@ -620,8 +617,10 @@ def stream_single_utterance(
             planned_retain_frames = S
             consumed_frontier = 0
             clause_pause_flushed = pre_tail_safe_eos = False
-            if fixed_ctrl is not None and fixed_quotas is None:
-                fixed_ctrl.reconcile_actual_override(policy_retain, S)
+        if fixed_ctrl is not None and fixed_quotas is None and not is_final_turn:
+            # The controller charged its uncapped proposal. Reconcile once,
+            # after both the normal cap and any full empty-turn deferral.
+            fixed_ctrl.reconcile_actual_override(requested_fixed, planned_retain_frames)
         if skip_kv and semantic_audit:
             semantic_audit.update(policy_retain_frames=policy_retain, R_frames=planned_retain_frames,
                                   keep_audio_frames=0, clause_pause_flushed=False,
@@ -786,7 +785,7 @@ def run_stage1_dataset(
     probe_trigger: float = 0.5,
     acoustic_detector: Optional[AcousticDetector] = None,
     defer_empty: Optional[bool] = None,
-    empty_wait_turns: Optional[int] = None,
+    empty_wait_turns: Optional[int] = 0,
     wait_probe: Optional[WordCompletenessProbe] = None,
     recovery_stop_ceiling: float = 0.50,
     recovery_candidate_floor: float = 0.05,
@@ -891,8 +890,8 @@ def run_stage1_dataset(
     )
     if defer_empty:
         summary["defer_empty"] = True
-    if empty_wait_turns:
         summary["empty_wait_turns"] = empty_wait_turns
+    if empty_wait_turns:
         summary["recovery_stop_ceiling"] = recovery_stop_ceiling
         summary["recovery_candidate_floor"] = recovery_candidate_floor
     if acoustic_detector is not None:
@@ -953,9 +952,9 @@ def main() -> None:
                  "sync_rollback_v2", "sync_rollback_v3"],
     )
     parser.add_argument("--empty-policy", choices=["E0", "E1", "E2"], default="E0")
-    parser.add_argument("--empty-wait-turns", type=int,
+    parser.add_argument("--empty-wait-turns", type=int, default=0,
                         help="Reconsider greedy first-step EOS after N turns without words. "
-                             "Use 0 for unbounded deferral. Adaptive default is 4.")
+                             "Use 0 for unbounded deferral. Default is 0 (off).")
     parser.add_argument("--recovery-stop-ceiling", type=float, default=0.50)
     parser.add_argument("--recovery-candidate-floor", type=float, default=0.05)
     parser.add_argument("--tau-commit", type=float, default=.5)

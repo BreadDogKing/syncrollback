@@ -1189,8 +1189,8 @@ def test_recovery_cannot_override_frozen_or_missing_activity():
     from stage01.run_stage1_streaming import _recovery_thresholds, _wait_limit
 
     assert _wait_limit(None, False, object(), object(), None) == 0
-    assert _wait_limit(None, True, object(), object(), None) == 4
-    assert _wait_limit(None, True, None, object(), None) == 4
+    assert _wait_limit(None, True, object(), object(), None) == 0
+    assert _wait_limit(None, True, None, object(), None) == 0
     assert _recovery_thresholds(.60, .05) == (.60, .05)
     for stop, candidate in [(1.01, .05), (.60, -0.01), (float("nan"), .05)]:
         with pytest.raises(ValueError):
@@ -1221,7 +1221,8 @@ def test_recent_speech_guard_ignores_stale_audio_and_punctuation():
     assert not turns[5]["recovery_enabled"]
 
 
-def test_default_wait_lets_three_empty_chunks_pass():
+@pytest.mark.parametrize("options,trigger", [({}, False), ({"empty_wait_turns": 4}, True)])
+def test_recovery_requires_explicit_opt_in(options, trigger):
     class Activity:
         def predict_probs(self, raw):
             activity = torch.ones((1, raw.shape[1]))
@@ -1231,7 +1232,56 @@ def test_default_wait_lets_three_empty_chunks_pass():
     wav = np.repeat(np.arange(6*48, dtype=np.float32), 320)
     _, turns = stream_single_utterance(
         model, wav, utt_id="patience", tgt_lang="zh", policy="no_retain",
-        chunk_ms=960, wait_probe=Activity())
+        chunk_ms=960, wait_probe=Activity(), **options)
+    if not trigger:
+        assert all("empty_wait_turns" not in t for t in turns)
+        return
     assert [t["recovery_enabled"] for t in turns] == [False, False, False, False, True, False]
     assert turns[4]["recovery_stop_ceiling"] == .50
     assert turns[4]["recovery_candidate_floor"] == .05
+
+
+@pytest.mark.parametrize("empty, expected", [(set(), 35), ({0}, 48)])
+def test_fixed_controller_charges_final_carry_once(monkeypatch, empty, expected):
+    import stage01.run_stage1_streaming as runner
+
+    controller = runner.FixedBudgetHoldbackController(mean_retain_frames=46)
+    monkeypatch.setattr(runner, "FixedBudgetHoldbackController", lambda **kw: controller)
+    wav = np.repeat(np.arange(96, dtype=np.float32), 320)
+    _, turns = stream_single_utterance(_EmptyTurns(empty), wav, utt_id="cap", tgt_lang="zh",
+                                       policy="fixed_holdback", chunk_ms=960, fixed_mean_frames=46)
+    assert turns[0]["policy_retain_frames"] == 35
+    assert turns[1]["actual_resubmitted_old_frames"] == expected
+    assert controller.total_actual_resubmitted_frames == expected
+    assert controller._credit_balance == 46 - expected
+
+
+@pytest.mark.parametrize("context", [-1, 15000])
+def test_long_recording_all_final_sample_residues(context):
+    # Keep real slice selection and runner continuity checks. Mock the neural layers only.
+    model = _FakeStreamingModel()
+    model.whisper_left_context_ms = context
+    model.whisper_padding_mask = model.whisper_do_normalize = False
+    model.dtype = torch.float32
+    model.speech_adapter = torch.nn.Identity()
+    model.speech_encoder = lambda **kw: SimpleNamespace(last_hidden_state=torch.zeros(1, 1500, 1))
+    model.encode_speech_with_raw_states = WhisperQwenSTModel.encode_speech_with_raw_states.__get__(model)
+    seen = []
+
+    def features(wav, **kw):
+        seen.append((int(wav[0]), int(wav[-1])))
+        return SimpleNamespace(input_features=torch.zeros(1, 1, 1))
+
+    model.feature_extractor = features
+    cursor = 32 * 15360
+    wav = np.arange(cursor+320, dtype=np.float32)
+    for tail in range(1, 321):
+        _, rows = stream_single_utterance(model, wav[:cursor+tail], utt_id="short", tgt_lang="zh",
+                                         policy="fixed_holdback", chunk_ms=960, fixed_mean_frames=18,
+                                         defer_empty=True)
+        last = rows[-1]
+        start, end = seen[-1]
+        assert start % 320 == 0 and end == cursor+tail-1
+        assert start == last["encoder_start_sample"]
+        assert last["raw_slice_start_sample"] == cursor-18*320
+        assert last["actual_resubmitted_old_frames"] == 18 and last["R_frames"] == 0

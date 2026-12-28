@@ -393,7 +393,15 @@ class WhisperQwenSTModel(nn.Module):
             left_samples = int(round(self.sample_rate * self.whisper_left_context_ms / 1000.0))
             max_samples = min(max_samples, cur_samples + left_samples)
         if total_samples > max_samples:
-            wav = wav[-max_samples:]
+            # Move only the left edge. A fractional final frame must not shift
+            # the absolute Whisper grid or remove the new tail samples.
+            start = total_samples - max_samples
+            if max_samples == self.sample_rate * 30:
+                spf = self.samples_per_frame
+                start = (start + spf - 1) // spf * spf
+                if start > total_samples - cur_samples:
+                    raise ValueError("Pending audio exceeds the aligned Whisper window")
+            wav = wav[start:]
             total_samples = len(wav)
         cur_samples = min(cur_samples, total_samples)
 
