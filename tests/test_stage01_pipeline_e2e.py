@@ -1031,6 +1031,15 @@ class _EmptyTurns(_FakeStreamingModel):
         state.turn_index += 1
 
 
+def test_defer_empty_defaults_on_for_new_runs_and_off_for_frozen_runs():
+    from stage01.run_stage1_streaming import _defer_empty_default
+
+    assert _defer_empty_default(None) is True
+    assert _defer_empty_default(None, frozen=True) is False
+    assert _defer_empty_default(False) is False
+    assert _defer_empty_default(True, frozen=True) is True
+
+
 def test_empty_carries_prior_tail_and_consecutive_chunks_once():
     model = _EmptyTurns({1, 2})
     wav = np.repeat(np.arange(4*48+3, dtype=np.float32), 320)
@@ -1049,7 +1058,7 @@ def test_empty_carries_prior_tail_and_consecutive_chunks_once():
 
 def test_fixed_empty_is_separate_from_legacy_fixed():
     wav = np.repeat(np.arange(98, dtype=np.float32), 320)
-    for mode, expected in [(False, [20, 20, 0]), (True, [48, 96, 0])]:
+    for mode, expected in [(None, [20, 20, 0]), (False, [20, 20, 0]), (True, [48, 96, 0])]:
         model = _EmptyTurns({0, 1})
         _, turns = stream_single_utterance(
             model, wav, utt_id="fixed", tgt_lang="zh", policy="fixed_holdback",
@@ -1059,6 +1068,17 @@ def test_fixed_empty_is_separate_from_legacy_fixed():
         if mode:
             assert model.committed_audio_frames == [98]
             assert turns[-1]["actual_resubmitted_old_frames"] == 96
+
+
+def test_new_fixed_run_defers_without_explicit_quotas():
+    model = _EmptyTurns({0})
+    wav = np.repeat(np.arange(96, dtype=np.float32), 320)
+    _, turns = stream_single_utterance(
+        model, wav, utt_id="new", tgt_lang="zh", policy="fixed_holdback",
+        chunk_ms=960, fixed_mean_frames=18)
+    assert model.committed_audio_frames == [96]
+    assert turns[0]["policy_retain_frames"] == 18
+    assert turns[0]["R_frames"] == turns[1]["actual_resubmitted_old_frames"] == 48
 
 
 def test_full_truncation_defers_even_with_a_nonempty_draft(monkeypatch):

@@ -230,7 +230,8 @@ def stream_single_utterance(
     sr = model.sample_rate
     spf = model.samples_per_frame  # 320 samples = 20 ms
     chunk_samples = max(spf, int(round(sr * (chunk_ms / 1000.0))))
-    defer_empty = _defer_empty_default(defer_empty)
+    # Direct safety/verification callers pass locked per-turn quotas without a manifest hash.
+    defer_empty = _defer_empty_default(defer_empty, frozen=fixed_quotas is not None)
     if defer_empty and chunk_samples % spf:
         raise ValueError("Empty-turn carry requires frame-aligned chunks")
     total_samples = len(wav)
@@ -578,10 +579,6 @@ def stream_single_utterance(
             planned_retain_frames = S
             consumed_frontier = 0
             clause_pause_flushed = pre_tail_safe_eos = False
-            selection = dict(selection, a=0, e=S, total=S, reason="defer_empty",
-                             deferred_empty_frames=S, policy_retain_frames=policy_retain)
-            if semantic_audit:
-                semantic_audit["selection"] = selection
             if fixed_ctrl is not None and fixed_quotas is None:
                 fixed_ctrl.reconcile_actual_override(policy_retain, S)
         if skip_kv and semantic_audit:
@@ -752,7 +749,8 @@ def run_stage1_dataset(
 ) -> Dict[str, Any]:
     """Run a manifest with an explicit boolean natural_end on every record."""
     defer_empty = _defer_empty_default(
-        defer_empty, frozen=bool(frozen_protocol_sha256))
+        defer_empty, frozen=bool(frozen_protocol_sha256) or ddev_parameters_by_id is not None
+        or fixed_quotas_by_id is not None)
     if defer_empty and (frozen_protocol_sha256 or ddev_parameters_by_id is not None
                         or fixed_quotas_by_id is not None):
         raise ValueError("Deferred audio requires a separate run from frozen and matched schedules")

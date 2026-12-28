@@ -1,22 +1,23 @@
 # Empty-turn audio carry
 
-New streaming runs now retain the complete uncommitted audio when a turn commits zero target tokens. The next turn receives that pending audio before its new chunk. The empty turn writes no audio KV and no dialogue markers. Consecutive empty turns keep accumulating pending audio in order. The end-of-stream turn receives and encodes the pending prefix, then drains it without carrying further.
+New streaming runs prepend the full uncommitted waveform to the next chunk whenever the accepted token list is empty. This includes immediate EOS and a fully rejected draft. The temporary forward pass leaves persistent audio, text and dialogue markers untouched. The source turn index advances. Subsequent empty turns accumulate the pending interval in source order. The final turn receives all pending audio and drains it even if the translation is empty.
 
-The decision uses committed token IDs, so both an immediate EOS and a nonempty draft whose entire suffix is rejected take the same path. When a later turn commits text, it commits audio up to the existing acoustic and semantic retention boundary. The 35-frame acoustic/semantic limit remains unchanged for those nonempty turns.
+Ordinary retention remains capped at 35 frames. The policy proposal stays in policy_retain_frames and the selection diagnostics. R_frames records the effective carry. An empty turn with 29 incoming frames and 48 new frames carries 77 frames once. The next input has 125 frames if another 48 arrive. The deferred_empty_frames count is included in the total cost via next-turn receipts.
 
-For long pending prefixes, Whisper's encoder operates on contiguous 15-second windows. Each window retains the preceding 15 seconds as Whisper context, and its output slices are concatenated in source-time order. C2 and the balanced detector see the same full pending prefix. The detector only uses the valid final 40 probability frames. This avoids dropping audio at Whisper's 30-second input limit. The current implementation does not cap repeated empty-turn accumulation, so very long runs of empty output can eventually exceed the Qwen context capacity and fail visibly. No audio is silently discarded.
+For long pending intervals, Whisper can encode successive 15-second slices with left context and concatenate their outputs before drafting. The C2 probe sees the full slice. The balanced detector uses the last 40 valid probability frames. Very long empty runs increase compute and may exceed the LLM context or memory. This change does not impose a timeout or force text.
 
-Compatibility and controls:
-- Existing frozen protocol runs keep their recorded behavior.
-- Unfrozen streaming runs defer empty audio by default.
-- --no-defer-empty restores the prior behavior for an unfrozen diagnostic.
-- Deferred runs cannot claim a frozen-protocol or measured Fixed-schedule comparison because empty turns can change the actual frame budget.
-- Deferred semantic runs use the first six LEGACY_K8 heads. This is the same six-head prefix used in the balanced rerun.
+## Compatibility
 
-## Verification
+- New runs default to deferral. Use --no-defer-empty for historical behavior. The semantic CLI defaults to the first six Legacy-K8 heads when deferral is active.
+- Frozen runs and callers passing predetermined per-turn quotas retain their old default, including R18 monitoring. A separate single-utterance experiment can opt in with defer_empty=True. Its receipts may exceed those quotas and cannot be claimed as matched.
+- The branch also synchronizes the existing controlled Ch1 suffix diagnostic with the probe, legacy replay and boundary helper. Balanced requests still use the frozen detector.
 
-A 1-NPU Ascend910B4 smoke replayed three D_dev rows that had empty turns in the prior V2 run. It used the six heads above and balanced acoustics. Nine nonfinal empty turns occurred across 33 cuts. Each empty turn left committed audio KV unchanged, later turns received the exact pending prefix before the new audio, and all resulting hypotheses completed. The longest tested carry was 173 frames.
+## Checks
 
-A separate CPU synthetic test held 32 consecutive empty 960 ms chunks before the final turn. The next encoder pass received all 1,536 pending frames plus the final chunk. No prior empty chunk entered persistent audio KV. Six focused carry tests passed, including immediate empty turns, repeated empty turns, full draft truncation, explicit legacy behavior, final drain, and the >30-second pending prefix case. The relevant streaming, coverage, D_dev review, and shard-summary suite passed 82 tests.
+The V2 device check used three previously observed En→Zh D_dev examples selected for empty turns, the first six Legacy-K8 heads and balanced acoustics. One Ascend 910B4-1 ran 33 turns including three final turns. Seven immediate EOS and two fully truncated drafts were deferred. All nine had unchanged KV length, committed audio count and span count before the next draft. The longest carry was 173 frames. All three utterances had nonempty final translations. The aggregate receipt SHA-256 is 5c827c883adfecea660f2c848166353a74f47e335727ade878d2504fce4290b5.
 
-This verifies buffering and frame accounting. The prior 40-talk translation and quality results do not measure the new policy. A new full quality run is required before making quality claims.
+The device check preceded the final default and quota compatibility changes. The tested V2 path had deferral enabled. A synthetic CPU test covered 32 consecutive empty 960 ms chunks and 1,536 pending frames. Run these seven CPU suites in the prepared environment.
+
+    python3 -m pytest -q tests/test_stage01_pipeline_e2e.py tests/test_semantic_coverage_sync.py tests/test_stage1_sharding.py tests/test_ddev_review.py tests/test_proposed_modules.py tests/test_fixed18.py tests/test_paired_safety.py
+
+The review snapshot passed all 172 tests in these suites. The previous 40-talk scores predate deferral. Translation quality and latency under the changed policy remain unmeasured.
