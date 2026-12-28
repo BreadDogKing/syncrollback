@@ -187,6 +187,21 @@ def test_400ms_440ms_onset_separation_and_600ms_prosodic_clause_flush() -> None:
     assert dec_long_pause.retain_audio_frames == 0
 
 
+def test_unfinished_ch1_start_is_capped_and_diagnostic_can_disable_it() -> None:
+    total = 100
+    onset = torch.zeros(total)
+    onset[90] = 0.9
+    unfinished = torch.zeros(total)
+    unfinished[80:] = 0.9
+    active = torch.ones(total)
+    guarded = extract_tail_boundary_candidates(onset, unfinished, active,
+                                                max_subword_holdback_frames=35)
+    diagnostic = extract_tail_boundary_candidates(onset, unfinished, active,
+        max_subword_holdback_frames=35, unfinished_start_threshold=None)
+    assert guarded.unfinished_start_frame == 80 and guarded.unfinished_tail_frames == 20
+    assert diagnostic.unfinished_start_frame is None and diagnostic.unfinished_tail_frames == 11
+
+
 def test_budget_carryover_and_anti_starvation_guard() -> None:
     """Verifies Counterexample #3 (`[3, 50]` -> `[2, 10] = 12`) AND Critical Critique #4 (no 7-turn starvation!)."""
     ctrl = FixedBudgetHoldbackController(mean_retain_frames=6.0)
@@ -411,7 +426,9 @@ def test_c2_sweep_shares_onset_search_and_accounts_for_margin():
         def predict_probs(self, x):
             onset = torch.zeros(1, 48)
             onset[0, 40] = .8
-            return onset, torch.full_like(onset, .6), torch.full_like(onset, .75)
+            unfinished = torch.zeros_like(onset)
+            unfinished[0, -1] = .6
+            return onset, unfinished, torch.full_like(onset, .75)
 
     x = torch.zeros(48, 2)
     base = decision(Detector(), x)

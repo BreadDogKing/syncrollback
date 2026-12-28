@@ -41,6 +41,7 @@ export PYTHONPATH="$ACOUSTIC_PYTHON${PYTHONPATH:+:$PYTHONPATH}"
 - `probe_only`、`pre_decode_c2`、`repeated_input_c2` 直接使用新回看量，分别保留原草稿、裁切、重复输入语义。新门控独立于旧 Ch1 判断。末轮接收上轮保留帧并排空，包括裁剪末轮。
 - 语义协调保留原始 Ch0 候选、Ch1 序列和活动度。停顿处理和语义判断可以改变最终回看量。`selective_retain` 向协调器提供新的半词判断和长度，保留原吸附和高置信度释放逻辑。
 - 逐轮分别检查 `cut_in_unfinished_word`（旧 C2）、`adaptive_active`、`adaptive_requested_frames`、`a_frames`、`R_frames` 及下一轮 `actual_resubmitted_old_frames`。跨分片拒绝混合模式、参数或权重。评估预算时按下一轮实际输入核算。
+- 新的非末轮若最终提交零个目标 token，默认将完整未提交音频暂存到下一轮输入前部，期间不写入音频 KV 或空轮对话标记。连续空轮按原时间顺序累积。末轮接收并编码暂存音频后排空。固定协议和已有冻结配额保留原行为，可在独立实验中显式选用 `--defer-empty`，并在记录中包含暂存与实际重送帧数。连续空轮可能超过模型上下文容量，需监控错误且不得静默裁掉音频。
 
 En→Zh 复用自然开发集，按样本 ID 和切点样点匹配。4 个预设各 2,272 个切点与原计划差异均为 0。balanced 完整覆盖 1,328/1,566，检出正例 1,377 个，检出起点 MAE 3.39 帧，宽口径误触发 130/706。开发集参与选参。
 

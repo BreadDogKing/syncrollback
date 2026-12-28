@@ -155,6 +155,47 @@ def _split_emission_units(text: str, tgt_lang: str) -> List[str]:
     return [tok for tok in text.strip().split() if tok]
 
 
+def _defer_empty_default(override: Optional[bool], *, frozen: bool = False) -> bool:
+    # Frozen receipts stay exact. New runs defer any turn that commits no text.
+    if override is not None:
+        return override
+    return not frozen
+
+
+def _encode_pending(
+    model: WhisperQwenSTModel,
+    context_wav: np.ndarray,
+    cur_samples: int,
+    defer_empty: bool,
+) -> Tuple[torch.Tensor, torch.Tensor, Optional[Dict[str, Any]]]:
+    """Keep the full pending prefix even when it outgrows Whisper's 30 s window."""
+    block = 15 * model.sample_rate
+    if not defer_empty or cur_samples <= block or len(context_wav) <= 2 * block:
+        raw, adapted = model.encode_speech_with_raw_states(
+            context_wav=context_wav, cur_samples=cur_samples)
+        return raw, adapted, getattr(model, "last_speech_slice", None)
+
+    # Leave up to 15 s for left context. Full blocks end on the 20 ms grid.
+    start = len(context_wav) - cur_samples
+    segments, raw_parts, adapted_parts = [], [], []
+    for left in range(start, len(context_wav), block):
+        right = min(left + block, len(context_wav))
+        raw, adapted = model.encode_speech_with_raw_states(
+            context_wav=context_wav[:right], cur_samples=right-left)
+        info = getattr(model, "last_speech_slice", None)
+        if info:
+            origin = info["encoder_start_sample"] + info["raw_start_frame"] * model.samples_per_frame
+            if origin != left or info["raw_end_frame"] - info["raw_start_frame"] != raw.shape[1]:
+                raise ValueError("Discontinuous deferred Whisper slice")
+        segments.append(dict(start_sample=left, end_sample=right, frames=raw.shape[1], slice=info))
+        raw_parts.append(raw)
+        adapted_parts.append(adapted)
+    raw = torch.cat(raw_parts, dim=1)
+    return raw, torch.cat(adapted_parts, dim=1), dict(
+        encoder_start_sample=start, raw_start_frame=0, raw_end_frame=raw.shape[1],
+        encoder_segments=segments)
+
+
 def stream_single_utterance(
     model: WhisperQwenSTModel,
     wav: np.ndarray,
@@ -177,6 +218,7 @@ def stream_single_utterance(
     fixed_quotas: Optional[Sequence[int]] = None,
     probe_trigger: float = 0.5,
     acoustic_detector: Optional[AcousticDetector] = None,
+    defer_empty: Optional[bool] = None,
     empty_policy: str = "E0",
     tau_commit: float = .5,
     tau_hes: Optional[float] = None,
@@ -188,6 +230,9 @@ def stream_single_utterance(
     sr = model.sample_rate
     spf = model.samples_per_frame  # 320 samples = 20 ms
     chunk_samples = max(spf, int(round(sr * (chunk_ms / 1000.0))))
+    defer_empty = _defer_empty_default(defer_empty)
+    if defer_empty and chunk_samples % spf:
+        raise ValueError("Empty-turn carry requires frame-aligned chunks")
     total_samples = len(wav)
     if fixed_quotas is not None:
         if (policy not in {"fixed_holdback", "repeated_input", "pre_decode_fixed"}
@@ -269,12 +314,9 @@ def stream_single_utterance(
         synchronize_device(model.device)
         t0 = time.perf_counter()
 
-        raw_whisper_states, adapted_embeds = model.encode_speech_with_raw_states(
-            context_wav=context_wav,
-            cur_samples=cur_samples,
-        )
+        raw_whisper_states, adapted_embeds, slice_info = _encode_pending(
+            model, context_wav, cur_samples, defer_empty)
         S = int(adapted_embeds.shape[1])
-        slice_info = getattr(model, "last_speech_slice", None)
         received = {}
         if slice_info and cur_samples:
             origin = slice_info["encoder_start_sample"]
@@ -288,6 +330,11 @@ def stream_single_utterance(
                             llm_old_end_sample=raw_start + old * spf, carried_samples=carried_samples,
                             whisper_left_context=cursor - carried_samples - origin,
                             rounding_samples=raw_start + S * spf - next_cursor)
+
+        if defer_empty and (received.get("raw_slice_start_sample", cursor-carried_samples)
+                            != cursor-carried_samples or S < carried_samples // spf
+                            or (not is_final_turn and S * spf != cur_samples)):
+            raise ValueError("Deferred audio was lost or duplicated")
 
         # Run one shared acoustic boundary analysis for truncation and policy diagnostics.
         boundary_info = None
@@ -304,6 +351,7 @@ def stream_single_utterance(
                 p_a[0].cpu(),
                 max_subword_holdback_frames=CAP,
                 unfinished_cut_threshold=probe_trigger,
+                unfinished_start_threshold=probe_trigger,
             )
 
         acoustic_audit = {}
@@ -312,9 +360,11 @@ def stream_single_utterance(
             requested = 0
             if not is_final_turn:
                 if (boundary_info is None or raw_whisper_states.shape[1] != S
-                        or channels.shape != (1, 3, S) or S != 48 + carried_samples // FRAME):
+                        or channels.shape != (1, 3, S) or S * spf != cur_samples or S < 48):
                     raise ValueError("Invalid adaptive C2 slice or carry")
-                tail = tail_probabilities((p_b, p_u, p_a), [S])
+                # C2 ran on the entire slice. Only the final 40 valid probabilities
+                # enter the detector, even after several deferred 48-frame chunks.
+                tail = tail_probabilities(tuple(p[:, -48:] for p in (p_b, p_u, p_a)), [48])
                 requested = int(acoustic_detector.predict(tail)[0])
                 if not 0 <= requested <= CAP:
                     raise ValueError("Invalid adaptive frame count")
@@ -519,19 +569,45 @@ def stream_single_utterance(
         else:
             raise ValueError(f"Unknown policy: {policy}")
 
+        policy_retain = int(planned_retain_frames)
+        skip_kv = defer_empty and not accepted_ids
+        deferred = skip_kv and not is_final_turn
+        if deferred:
+            # Defer the entire *uncommitted* span once, including any previous tail.
+            # This is a storage decision, not an acoustic/semantic tail extension.
+            planned_retain_frames = S
+            consumed_frontier = 0
+            clause_pause_flushed = pre_tail_safe_eos = False
+            selection = dict(selection, a=0, e=S, total=S, reason="defer_empty",
+                             deferred_empty_frames=S, policy_retain_frames=policy_retain)
+            if semantic_audit:
+                semantic_audit["selection"] = selection
+            if fixed_ctrl is not None and fixed_quotas is None:
+                fixed_ctrl.reconcile_actual_override(policy_retain, S)
+        if skip_kv and semantic_audit:
+            semantic_audit.update(policy_retain_frames=policy_retain, R_frames=planned_retain_frames,
+                                  keep_audio_frames=0, clause_pause_flushed=False,
+                                  deferred_empty_frames=S if deferred else 0)
         keep_audio_frames = (
             S if policy in {"repeated_input", "repeated_input_c2"} else max(0, S - planned_retain_frames)
         )
-        model.commit_turn(
-            state=state,
-            adapted_speech_embeds=adapted_embeds,
-            accepted_token_ids=accepted_ids,
-            keep_audio_frames=keep_audio_frames,
-            audio_source_start_sample=source_start_sample,
-            samples_per_frame=spf,
-            max_kv_len=max_kv_len,
-            **({"is_final_turn": speech_ended} if getattr(model, "explicit_end_of_speech", False) else {}),
-        )
+        if skip_kv:
+            keep_audio_frames = 0
+            # No user/assistant delimiters, KV writes or cache pruning. Readback
+            # source versions still use the physical turn index.
+            if hasattr(state, "turn_index"):
+                state.turn_index += 1
+        else:
+            model.commit_turn(
+                state=state,
+                adapted_speech_embeds=adapted_embeds,
+                accepted_token_ids=accepted_ids,
+                keep_audio_frames=keep_audio_frames,
+                audio_source_start_sample=source_start_sample,
+                samples_per_frame=spf,
+                max_kv_len=max_kv_len,
+                **({"is_final_turn": speech_ended} if getattr(model, "explicit_end_of_speech", False) else {}),
+            )
 
         synchronize_device(model.device)
         turn_compute_ms = 1000.0 * (time.perf_counter() - t0)
@@ -588,6 +664,9 @@ def stream_single_utterance(
                 "model_emitted_eos": draft_out.stop_reason.value == "eos",
                 **commit_flags(draft_out.stop_reason.value, draft_out.draft_token_ids, accepted_ids),
                 "R_frames": int(planned_retain_frames),
+                **(dict(defer_empty=True, policy_retain_frames=policy_retain,
+                        deferred_empty_frames=S if deferred else 0,
+                        drained_empty_frames=S if skip_kv and is_final_turn else 0) if defer_empty else {}),
                 **acoustic_audit,
                 "a_frames": semantic_audit.get("a_frames", acoustic_audit.get(
                     "adaptive_requested_frames", planned_retain_frames if online else 0)),
@@ -659,6 +738,7 @@ def run_stage1_dataset(
     streaming_prompt_mode: str = "standard",
     probe_trigger: float = 0.5,
     acoustic_detector: Optional[AcousticDetector] = None,
+    defer_empty: Optional[bool] = None,
     empty_policy: str = "E0",
     tau_commit: float = .5,
     tau_hes: Optional[float] = None,
@@ -671,6 +751,11 @@ def run_stage1_dataset(
     exploration_config_bytes: Optional[bytes] = None,
 ) -> Dict[str, Any]:
     """Run a manifest with an explicit boolean natural_end on every record."""
+    defer_empty = _defer_empty_default(
+        defer_empty, frozen=bool(frozen_protocol_sha256))
+    if defer_empty and (frozen_protocol_sha256 or ddev_parameters_by_id is not None
+                        or fixed_quotas_by_id is not None):
+        raise ValueError("Deferred audio requires a separate run from frozen and matched schedules")
     if acoustic_detector is not None and (frozen_protocol_sha256 or ddev_parameters_by_id is not None):
         raise ValueError("Adaptive experiments require a separate run from the frozen protocol")
     for idx, rec in enumerate(records):
@@ -708,6 +793,7 @@ def run_stage1_dataset(
             max_new_tokens=max_new_tokens,
             probe=probe,
             probe_trigger=probe_trigger, acoustic_detector=acoustic_detector,
+            defer_empty=defer_empty,
             empty_policy=empty_policy, tau_commit=row_tau_commit, tau_hes=tau_hes,
             coverage_options=row_coverage_options,
             observer=observer,
@@ -745,6 +831,8 @@ def run_stage1_dataset(
         whisper_left_context_ms=getattr(model, "whisper_left_context_ms", -1),
         whisper_do_normalize=getattr(model, "whisper_do_normalize", False),
     )
+    if defer_empty:
+        summary["defer_empty"] = True
     if acoustic_detector is not None:
         summary["acoustic_mode"] = acoustic_detector.mode
         summary["acoustic_parameters"] = PRESETS[acoustic_detector.mode]
@@ -829,6 +917,9 @@ def main() -> None:
         help="Path to selective_retain turn_audit.jsonl to auto-match actual LLM-input old frames!",
     )
     parser.add_argument("--max-retain-frames", type=int, default=35)
+    parser.add_argument("--defer-empty", action=argparse.BooleanOptionalAction, default=None,
+                        help="Prepend all uncommitted audio after zero accepted tokens. "
+                             "Default on for new unfrozen streaming runs.")
     truncation = parser.add_mutually_exclusive_group()
     truncation.add_argument("--disable-external-truncation", action="store_true")
     truncation.add_argument("--enable-external-truncation", action="store_true")
@@ -851,6 +942,10 @@ def main() -> None:
     args = parser.parse_args()
     try:
         acoustic_detector = configure_acoustics(args)
+        args.defer_empty = _defer_empty_default(
+            args.defer_empty, frozen=bool(args.frozen_protocol_json))
+        if args.defer_empty and args.frozen_protocol_json:
+            parser.error("Deferred audio cannot change a frozen protocol")
     except (ValueError, OSError, ImportError) as exc:
         parser.error(str(exc))
     if args.policy not in ROLLBACK_POLICIES:
@@ -989,11 +1084,13 @@ def main() -> None:
     )
 
     probe = load_probe_checkpoint(args.probe_ckpt, dev) if args.probe_ckpt else None
-    observer = (
-        FastDOAObserver(load_selected_heads(args.heads_json))
-        if args.heads_json
-        else FastDOAObserver(LEGACY_K8) if args.policy in SEMANTIC_POLICIES else None
-    )
+    heads = load_selected_heads(args.heads_json) if args.heads_json else None
+    if args.defer_empty and (heads or args.policy in SEMANTIC_POLICIES):
+        heads = (heads or LEGACY_K8)[:6]
+        if len(set(heads)) != 6:
+            parser.error("Deferred Readback requires six distinct alignment heads")
+    observer = (FastDOAObserver(heads) if heads is not None
+                else FastDOAObserver(LEGACY_K8) if args.policy in SEMANTIC_POLICIES else None)
 
     fixed_mean = args.fixed_mean_frames
     if args.policy in {"fixed_holdback", "repeated_input"} and args.match_budget_from:
@@ -1015,6 +1112,7 @@ def main() -> None:
         observer=observer,
         fixed_mean_frames=fixed_mean,
         probe_trigger=args.probe_trigger, acoustic_detector=acoustic_detector,
+        defer_empty=args.defer_empty,
         empty_policy=args.empty_policy, tau_commit=args.tau_commit, tau_hes=args.tau_hes,
         max_retain_frames=args.max_retain_frames,
         enable_external_tail_truncation=not args.disable_external_truncation,

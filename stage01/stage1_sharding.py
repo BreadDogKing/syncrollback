@@ -76,6 +76,10 @@ def summarize_stage1_run(
         "num_total_turns": len(audit_rows),
         "num_non_final_turns": len(non_final_rows),
         "total_actual_resubmitted_old_frames": total_actual,
+        **(dict(defer_empty=True,
+                deferred_empty_turns=sum(bool(r.get("deferred_empty_frames")) for r in non_final_rows),
+                deferred_empty_frames=sum(r.get("deferred_empty_frames", 0) for r in non_final_rows))
+           if any(r.get("defer_empty") for r in audit_rows) else {}),
         "total_planned_old_frames": sum(int(r.get("R_frames", r.get("planned_retain_frames", 0)))
                                         for r in non_final_rows),
         "final_turn_received_old_frames": final_turn_received,
@@ -215,7 +219,7 @@ def merge_stage1_shards(
         for summary in shard_summaries
     ):
         raise ValueError("shard run configurations do not match")
-    decode_keys = ("multiturn_adapter_dir", "external_tail_truncation_enabled", "max_new_tokens",
+    decode_keys = ("multiturn_adapter_dir", "external_tail_truncation_enabled", "max_new_tokens", "defer_empty",
                    "acoustic_mode", "acoustic_parameters", "acoustic_tree_sha256", "c2_sha256")
     decode_configs = [
         {key: item[key] for key in decode_keys if key in item}

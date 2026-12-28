@@ -67,6 +67,24 @@ def test_summary_counts_final_received_frames_and_per_utterance_budget_quantiles
     }
 
 
+def test_summary_counts_deferred_empty_audio_separately():
+    rows = [
+        dict(utt_id="a", turn_idx=0, is_final_turn=False, actual_resubmitted_old_frames=0,
+             defer_empty=True, deferred_empty_frames=48),
+        dict(utt_id="a", turn_idx=1, is_final_turn=False, actual_resubmitted_old_frames=48,
+             defer_empty=True, deferred_empty_frames=96),
+        dict(utt_id="a", turn_idx=2, is_final_turn=True, actual_resubmitted_old_frames=96,
+             defer_empty=True, deferred_empty_frames=0, drained_empty_frames=96),
+    ]
+    summary = summarize_stage1_run(
+        [{"id": "a"}], rows, policy="fixed_holdback", tgt_lang="zh",
+        chunk_ms=960, peak_mem_gb=0.0)
+    assert summary["defer_empty"] is True
+    assert summary["deferred_empty_turns"] == 2
+    assert summary["deferred_empty_frames"] == 144
+    assert summary["total_actual_resubmitted_old_frames"] == 144
+
+
 def _write_shard(shard_dir, records, prediction_prefix):
     shard_dir.mkdir(parents=True)
     predictions = []

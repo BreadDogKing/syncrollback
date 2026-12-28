@@ -39,7 +39,9 @@ def decision(probe, raw, policy="probe", vad_frames=0, *, trigger=0.5, margin=1,
     elif policy in ("probe", "onset"):
         info = extract_tail_boundary_candidates(
             p, u if policy == "probe" else a, a, max_subword_holdback_frames=CAP,
-            conv_margin_frames=margin, unfinished_cut_threshold=trigger, speech_active_threshold=0.5
+            conv_margin_frames=margin, unfinished_cut_threshold=trigger,
+            unfinished_start_threshold=trigger if policy == "probe" else None,
+            speech_active_threshold=0.5
         )
         plan = acoustic_plan(info, len(raw), margin=margin)
         if diagnostics:

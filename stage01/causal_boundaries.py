@@ -22,7 +22,13 @@ def acoustic_plan(info, frames, *, margin=1):
         raise ValueError("Invalid acoustic margin")
     active = info.cut_in_unfinished_word
     peak = info.candidates[-1].frame_idx if active and info.candidates else None
-    raw = frames - peak + margin if peak is not None else CAP // 2 if active else 0
+    onset_start = max(0, peak - margin) if peak is not None else None
+    ch1_start = getattr(info, "unfinished_start_frame", None) if active else None
+    if active and peak is not None and ch1_start is not None:
+        start = ch1_start if onset_start is None else min(onset_start, ch1_start)
+        raw = frames - start
+    else:
+        raw = frames - onset_start if onset_start is not None else CAP // 2 if active else 0
     planned = min(frames, CAP, raw)
     if planned != info.unfinished_tail_frames:
         raise ValueError('Probe and policy holdback caps or margins differ')
