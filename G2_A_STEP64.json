@@ -1,0 +1,80 @@
+{
+  "train_commit": "0caa3e5d433007a5908bc16f7945919b9d325abe",
+  "language": "En-Zh",
+  "step": 64,
+  "planned_steps": 500,
+  "train_status": "Terminated",
+  "monitor_status": "Completed",
+  "visits_per_arm": 2048,
+  "exit_receipts": 16,
+  "exit_code": 1,
+  "ack": 0,
+  "decision": "STOP",
+  "reasons": [
+    "A18-base/wrong"
+  ],
+  "semantic_n": 18,
+  "mechanical_n": 21,
+  "turns_per_arm": 186,
+  "totals": {
+    "base": {
+      "early": 11,
+      "wrong": 6,
+      "final_only": 0,
+      "stall": 0,
+      "empty": 0,
+      "capped": 0
+    },
+    "fixed0": {
+      "early": 2,
+      "wrong": 7,
+      "final_only": 1,
+      "stall": 1,
+      "empty": 0,
+      "capped": 0
+    },
+    "fixed18": {
+      "early": 2,
+      "wrong": 10,
+      "final_only": 0,
+      "stall": 1,
+      "empty": 0,
+      "capped": 0
+    }
+  },
+  "paired_wrong": {
+    "fixed0-base": {
+      "new_wrong": 3,
+      "resolved": 2,
+      "both_wrong": 4,
+      "neither_wrong": 9
+    },
+    "fixed18-base": {
+      "new_wrong": 6,
+      "resolved": 2,
+      "both_wrong": 4,
+      "neither_wrong": 6
+    },
+    "fixed18-fixed0": {
+      "new_wrong": 3,
+      "resolved": 0,
+      "both_wrong": 7,
+      "neither_wrong": 8
+    }
+  },
+  "sha256": {
+    "launch": "c5035b8a261d1b2e9998048df8ef1c61564b7c99c71aa7b11103822303d4e3e8",
+    "approval": "231b9fe1d0cd51c77af6e69af153711476994ebd6151956cb143d83b89bff1be",
+    "baseline": "c348222f9edbcb736806f70add01ba184f900f3c76246a7598633bc223e28104",
+    "decision": "c8c6c501b7e40f92302b6abe7c1a248191dfb643fddc028457e87ee4c15fcaef",
+    "scores": {
+      "fixed0": "05c8545761fa2c9f540fdf67dabab651a1302fb482bdb29706865cc2450508ae",
+      "fixed18": "dfb1475136960236c503646562915c0eb0c664106928908c0041f43679442517"
+    },
+    "ready": {
+      "fixed0": "a344a344ad396bebe3397bf7452711aadd3798f7e8bba8912b2001c8151120f8",
+      "fixed18": "8f4e8d16c6325ef0c2345d11f62e03c3dced2545af198a367890a4fcf1c1421c"
+    },
+    "order_prefix": "52473ae0b10103d608fec9e6a677cc6e1e16f7e4d4ceb8788717c9341d8180fa"
+  }
+}

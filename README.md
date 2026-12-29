@@ -1,5 +1,7 @@
 # SyncRollback 评审资料包
 
+**2026-12-29 进展**　[G2-A 第 64 步止损](G2_A_STEP64.md)。A18 终态错漏相对初值净增 4 题，两臂已停止。下文保留此前记录。
+
 本次集中评审从[汇总索引](REVIEW_CONSOLIDATION_20261228.md)开始。索引列出复现实验、收口问题和历史来源。
 
 新声学实验默认使用 [冻结 C2 与自适应回看](ADAPTIVE_ACOUSTIC.md)。历史复现使用 `--acoustic-mode legacy`。
