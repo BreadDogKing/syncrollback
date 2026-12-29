@@ -235,6 +235,8 @@ def stream_single_utterance(
     fixed_quotas: Optional[Sequence[int]] = None,
     probe_trigger: float = 0.5,
     acoustic_detector: Optional[AcousticDetector] = None,
+    open_empty: bool = False,
+    max_open_empty_turns: int = 8,
     defer_empty: Optional[bool] = None,
     empty_wait_turns: Optional[int] = 0,
     wait_probe: Optional[WordCompletenessProbe] = None,
@@ -252,6 +254,10 @@ def stream_single_utterance(
     spf = model.samples_per_frame  # 320 samples = 20 ms
     chunk_samples = max(spf, int(round(sr * (chunk_ms / 1000.0))))
     # Direct safety/verification callers pass locked per-turn quotas without a manifest hash.
+    if open_empty:
+        if defer_empty or empty_wait_turns or max_kv_len or max_open_empty_turns != 8:
+            raise ValueError("Open-Empty requires limit 8, no deferral, no recovery and unpruned KV")
+        defer_empty = False
     defer_empty = _defer_empty_default(defer_empty, frozen=fixed_quotas is not None)
     empty_wait_turns = _wait_limit(empty_wait_turns, defer_empty, acoustic_detector, probe, wait_probe)
     recovery_stop_ceiling, recovery_candidate_floor = _recovery_thresholds(
@@ -571,7 +577,7 @@ def stream_single_utterance(
             )
             accepted_ids = draft_out.draft_token_ids[:accepted_count]
             requested_fixed = (fixed_ctrl.next_holdback_frames(current_total_frames=S, is_final=False)
-                               if fixed_quotas is None else min(max(0, S - 1), fixed_quotas[turn_idx]))
+                               if fixed_quotas is None else min(S if open_empty else max(0, S - 1), fixed_quotas[turn_idx]))
             planned_retain_frames = min(max_retain_frames, requested_fixed)
             external_rule_truncated = bool(
                 boundary_decision and boundary_decision.external_rule_truncated
@@ -643,6 +649,8 @@ def stream_single_utterance(
                 audio_source_start_sample=source_start_sample,
                 samples_per_frame=spf,
                 max_kv_len=max_kv_len,
+                **(dict(open_empty=True, max_open_empty_turns=max_open_empty_turns,
+                        physical_final=is_final_turn) if open_empty else {}),
                 **({"is_final_turn": speech_ended} if getattr(model, "explicit_end_of_speech", False) else {}),
             )
 
@@ -707,6 +715,8 @@ def stream_single_utterance(
                 "sampling_temperature": sampling_temperature,
                 "stop_reason": draft_out.stop_reason.value,
                 "model_emitted_eos": draft_out.stop_reason.value == "eos",
+                **(dict(open_empty=True, open_streak=state.open_streak,
+                        turn_is_open=state.turn_is_open) if open_empty else {}),
                 **commit_flags(draft_out.stop_reason.value, draft_out.draft_token_ids, accepted_ids),
                 "R_frames": int(planned_retain_frames),
                 **wait_audit,
@@ -784,6 +794,8 @@ def run_stage1_dataset(
     streaming_prompt_mode: str = "standard",
     probe_trigger: float = 0.5,
     acoustic_detector: Optional[AcousticDetector] = None,
+    open_empty: bool = False,
+    max_open_empty_turns: int = 8,
     defer_empty: Optional[bool] = None,
     empty_wait_turns: Optional[int] = 0,
     wait_probe: Optional[WordCompletenessProbe] = None,
@@ -801,6 +813,10 @@ def run_stage1_dataset(
     exploration_config_bytes: Optional[bytes] = None,
 ) -> Dict[str, Any]:
     """Run a manifest with an explicit boolean natural_end on every record."""
+    if open_empty:
+        if defer_empty or frozen_protocol_sha256 or ddev_parameters_by_id is not None:
+            raise ValueError("Open-Empty requires a separate unfrozen run without deferral")
+        defer_empty = False
     defer_empty = _defer_empty_default(
         defer_empty, frozen=bool(frozen_protocol_sha256) or ddev_parameters_by_id is not None
         or fixed_quotas_by_id is not None)
@@ -847,6 +863,7 @@ def run_stage1_dataset(
             max_new_tokens=max_new_tokens,
             probe=probe,
             probe_trigger=probe_trigger, acoustic_detector=acoustic_detector,
+            open_empty=open_empty, max_open_empty_turns=max_open_empty_turns,
             defer_empty=defer_empty,
             empty_wait_turns=empty_wait_turns, wait_probe=wait_probe,
             recovery_stop_ceiling=recovery_stop_ceiling,
@@ -888,6 +905,8 @@ def run_stage1_dataset(
         whisper_left_context_ms=getattr(model, "whisper_left_context_ms", -1),
         whisper_do_normalize=getattr(model, "whisper_do_normalize", False),
     )
+    if open_empty:
+        summary.update(open_empty=True, max_open_empty_turns=max_open_empty_turns)
     if defer_empty:
         summary["defer_empty"] = True
         summary["empty_wait_turns"] = empty_wait_turns
@@ -983,6 +1002,8 @@ def main() -> None:
         help="Path to selective_retain turn_audit.jsonl to auto-match actual LLM-input old frames!",
     )
     parser.add_argument("--max-retain-frames", type=int, default=35)
+    parser.add_argument("--open-empty", action="store_true")
+    parser.add_argument("--max-open-empty-turns", type=int, default=8)
     parser.add_argument("--defer-empty", action=argparse.BooleanOptionalAction, default=None,
                         help="Prepend all uncommitted audio after zero accepted tokens. "
                              "Default on for new unfrozen streaming runs.")
@@ -1008,6 +1029,10 @@ def main() -> None:
     args = parser.parse_args()
     try:
         acoustic_detector = configure_acoustics(args)
+        if args.open_empty:
+            if args.defer_empty or args.max_open_empty_turns != 8 or args.frozen_protocol_json:
+                parser.error("Open-Empty requires limit 8 and a separate run without deferral")
+            args.defer_empty = False
         args.defer_empty = _defer_empty_default(
             args.defer_empty, frozen=bool(args.frozen_protocol_json))
         _recovery_thresholds(args.recovery_stop_ceiling, args.recovery_candidate_floor)
@@ -1191,6 +1216,7 @@ def main() -> None:
         observer=observer,
         fixed_mean_frames=fixed_mean,
         probe_trigger=args.probe_trigger, acoustic_detector=acoustic_detector,
+        open_empty=args.open_empty, max_open_empty_turns=args.max_open_empty_turns,
         defer_empty=args.defer_empty,
         empty_wait_turns=args.empty_wait_turns, wait_probe=wait_probe,
         recovery_stop_ceiling=args.recovery_stop_ceiling,

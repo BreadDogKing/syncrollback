@@ -214,6 +214,7 @@ def _backward(loss, runtime, update):
 
 
 def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int) -> None:
+    continuous = args.mode == "open500"
     ddp_check = args.mode == "ddp_smoke18"
     smoke = args.mode == "smoke" or ddp_check
     if ddp_check:
@@ -236,7 +237,7 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
         if dataset_sha != CONTROL or sha256(args.retain_plan) != PLANS[args.retain_plan_mode]:
             raise ValueError("Unpinned paired input")
     gate = None
-    if paired and not smoke:
+    if paired and not smoke and not continuous:
         from stage01.paired_safety import MILESTONES, PairedGate
         if not set(MILESTONES).issubset(SAVE_STEPS):
             raise RuntimeError("Missing mandatory paired checkpoint")
@@ -244,6 +245,14 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
     max_steps = 1 if smoke else (500 if plans else SAVE_STEPS[-1])
     model = WhisperQwenSTModel.from_simulsense_dir(**model_args)
     trainer = paired_trainer(model) if paired else trainer_type(model, rank=16, joint_adapter=True)
+    if continuous:
+        trainer.open_empty = args.open_empty
+        trainer.max_open_empty_turns = args.max_open_empty_turns
+        from stage01.open_training import locked_visits, ready
+        from stage01.retain_sft import audio_digest
+        from stage01.paired_runtime import verify_visit
+        expected = locked_visits(rows, rank, args.order, plans, _lr)
+        print(f"INITIAL_AND_ORDER_OK rank={rank} open={args.open_empty}", flush=True)
     ddp = DistributedDataParallel(trainer, device_ids=[rank], broadcast_buffers=False)
     decoder = None
     if ddp_check:
@@ -276,13 +285,13 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
         for index, (epoch, row) in enumerate(islice(_order(rows, rank), max_steps * ACCUM), 1):
             step = (index + ACCUM - 1) // ACCUM
             visit = {}
-            if gate is not None:
+            if gate is not None or continuous:
                 def load_visit():
                     wav, turns = _audio(row, model)
                     proof = verify_visit(epoch, row, next(expected), plans[row["id"]],
                                          audio_digest(wav), args.retain_plan_mode)
                     return wav, turns, proof
-                wav, turns, visit = gate.runtime.phase(load_visit)
+                wav, turns, visit = gate.runtime.phase(load_visit) if gate else load_visit()
             else:
                 wav, turns = _audio(row, model)
             update = index % ACCUM == 0
@@ -360,6 +369,8 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
                         return
                     save_joint_sft_checkpoint(model, args.output_dir / f"step_{step}", step=step,
                                               manifest_sha256=dataset_sha)
+                    if continuous:
+                        ready(args, model, step)
                     if ddp_check:
                         _write_json(args.output_dir / "pre_reload18.json", capture(model, smoke_batch(rows), plans))
                     elif smoke:
@@ -384,6 +395,8 @@ def _train(args, model_args: dict, rows: list[dict], dataset_sha: str, rank: int
             **({"retain_plan_sha256": sha256(args.retain_plan), "retain_plan_mode": args.retain_plan_mode,
                 "cosine_end": cosine_end,
                 "recompute_layers": True} if plans else {}),
+            **(dict(open_empty=args.open_empty, max_open_empty_turns=args.max_open_empty_turns,
+                    order_sha256=sha256(args.order)) if continuous else {}),
             **({"step0_checkpoint_sha256": STEP0} if paired else {}),
             "manifest": str(args.manifest.resolve()), "manifest_sha256": dataset_sha,
             "model_args": {key: str(value) if key == "device" else value for key, value in model_args.items()},
@@ -404,7 +417,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     checks = ("verify18", "init18", "reload18")
     ddp_checks = ("ddp_smoke18", "ddp_reload18")
-    parser.add_argument("mode", choices=("smoke", "reload", "train", *checks, *ddp_checks))
+    parser.add_argument("mode", choices=("smoke", "reload", "train", "open500", *checks, *ddp_checks))
     for key in ("manifest", "output-dir", "whisper-path", "qwen-path", "simulsense-dir"):
         parser.add_argument(f"--{key}", required=True, type=Path)
     parser.add_argument("--retain-plan", type=Path)
@@ -412,12 +425,24 @@ def main() -> None:
     parser.add_argument("--launch-sha", help="Externally locked launch.json SHA-256")
     parser.add_argument("--step0", type=Path, help="Pinned archived common initialization for paired training")
     parser.add_argument("--retain-plan-mode", choices=("mixed", "fixed0", "fixed18"), default="mixed")
+    parser.add_argument("--open-empty", action="store_true")
+    parser.add_argument("--max-open-empty-turns", type=int, default=8)
+    parser.add_argument("--order", type=Path)
+    parser.add_argument("--closed-reference", type=Path)
     args = parser.parse_args()
+    if args.mode == "open500":
+        if (args.retain_plan_mode == "mixed" or not args.order or args.max_open_empty_turns != 8
+                or args.paired_dir or args.launch_sha or (args.open_empty and args.closed_reference)):
+            parser.error("open500 needs a fixed schedule, order, limit 8 and an independent run")
+        if args.output_dir.exists() and any(args.output_dir.glob("step_*")):
+            parser.error("open500 refuses a populated output directory")
+    elif args.open_empty or args.order or args.closed_reference:
+        parser.error("Open-Empty training options require open500")
     if (args.mode in (*checks, *ddp_checks) or args.retain_plan_mode != "mixed") and not args.retain_plan:
         parser.error("Fixed schedules require --retain-plan")
-    if args.mode == "train" and args.retain_plan_mode in ("fixed0", "fixed18"):
+    if args.mode in ("train", "open500") and args.retain_plan_mode in ("fixed0", "fixed18"):
         from stage01.paired_preflight import STEP0
-        if not args.paired_dir or not args.launch_sha:
+        if args.mode == "train" and (not args.paired_dir or not args.launch_sha):
             parser.error("Paired training requires --paired-dir and --launch-sha")
         if args.step0 is None or sha256(args.step0 / "checkpoint.json") != STEP0:
             parser.error("Paired training requires the pinned --step0 checkpoint directory")
@@ -440,7 +465,7 @@ def main() -> None:
 
         verify(args, model_args, dataset_sha)
         return
-    rows = _read_rows(args.manifest, 8000 if args.mode in ("train", *ddp_checks) else 32)
+    rows = _read_rows(args.manifest, 8000 if args.mode in ("train", "open500", *ddp_checks) else 32)
     if args.mode == "ddp_reload18":
         from stage01.fixed18_ddp_smoke import replay
 

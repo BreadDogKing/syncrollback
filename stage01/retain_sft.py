@@ -10,6 +10,7 @@ import torch
 import torch.nn.functional as F
 
 from proposed_modules.device_compat import autocast_context
+from stage01.open_empty import transition
 from stage01.retain_schedule import verify_schedule
 from stage01.train_multiturn_sft import MultiTurnLoRA, TurnTargets
 
@@ -65,7 +66,8 @@ def encode_turns(model, wav: np.ndarray, turns: TurnTargets, natural_end: bool,
     return system, result
 
 
-def build_tree(system: torch.Tensor, turns: list[Turn]) -> Tree:
+def build_tree(system: torch.Tensor, turns: list[Turn], *, open_empty: bool = False,
+               max_open_empty_turns: int = 8) -> Tree:
     """Pack each fork as [shared audio, draft tail + text, commit text].
 
     The physical sequence is causal. Each draft-exclusive interval is hidden
@@ -75,18 +77,33 @@ def build_tree(system: torch.Tensor, turns: list[Turn]) -> Tree:
     positions = list(range(system.shape[1]))
     logical = len(positions)
     predict, labels, branches = [], [], []
-    for t in turns:
-        pieces.extend((t.prefix, t.speech, t.close))
-        n = t.prefix.shape[1] + t.speech.shape[1]
+    streak = 0
+    for index, t in enumerate(turns):
+        final = index == len(turns) - 1
+        action = transition(open_empty=open_empty, max_open_empty_turns=max_open_empty_turns,
+                            open_streak=streak, turn_is_open=bool(streak),
+                            is_final_turn=final, is_empty_turn=len(t.labels) == 1)
+        streak = action.next_open_streak
+        prefix = t.prefix if action.write_prefix else t.prefix[:, :0]
+        retain = min(t.retain, t.speech.shape[1]) if open_empty else t.retain
+        if open_empty and (retain < 0 or (final and retain)):
+            raise ValueError("Invalid retained frames or undrained final turn")
+        pieces.extend((prefix, t.speech, t.close))
+        n = prefix.shape[1] + t.speech.shape[1]
         start = len(positions) + n + t.suffix_size - 1
         predict.extend(range(start, start + len(t.labels)))
         labels.extend(t.labels)
         close = t.close.shape[1]
         positions.extend(range(logical, logical + n + close))
-        logical += n - t.retain
-        if t.retain:
+        logical += n - retain
+        if action.stay_open:
+            # Even R0 must hide the supervised, draft-only closure.
             end = len(positions)
-            branches.append((end - close - t.retain, end, end + close))
+            branches.append((end - close - retain, end, end))
+            continue
+        if retain:
+            end = len(positions)
+            branches.append((end - close - retain, end, end + close))
             pieces.append(t.close)
             positions.extend(range(logical, logical + close))
         logical += close
@@ -124,8 +141,11 @@ def reference_logits(model, system: torch.Tensor, turns: list[Turn]) -> torch.Te
 
 
 class RetainLoRA(MultiTurnLoRA):
-    def __init__(self, backbone, *, rank: int, joint_adapter: bool = True) -> None:
+    def __init__(self, backbone, *, rank: int, joint_adapter: bool = True,
+                 open_empty: bool = False, max_open_empty_turns: int = 8) -> None:
         super().__init__(backbone, rank=rank, joint_adapter=joint_adapter)
+        self.open_empty = open_empty
+        self.max_open_empty_turns = max_open_empty_turns
         self.backbone.llm.get_base_model().model.recompute_retain_layers = True
 
     def forward(self, wav: np.ndarray, turns: TurnTargets, natural_end: bool, plan: dict, *,
@@ -133,7 +153,8 @@ class RetainLoRA(MultiTurnLoRA):
         if audio_digest(wav) != plan["pcm_sha256"]:
             raise ValueError("Training audio changed")
         system, parts = encode_turns(self.backbone, wav, turns, natural_end, plan["turns"])
-        tree = build_tree(system, parts)
+        tree = build_tree(system, parts, open_empty=self.open_empty,
+                          max_open_empty_turns=self.max_open_empty_turns)
         logits = tree_logits(self.backbone, tree)
         loss = F.cross_entropy(logits.float(), tree.labels)
         if return_evidence:

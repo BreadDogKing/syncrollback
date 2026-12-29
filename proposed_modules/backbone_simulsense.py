@@ -164,6 +164,8 @@ class StreamingKVState:
     turn_index: int = 0
     committed_token_ids: List[int] = field(default_factory=list)
     tgt_lang: str = "zh"
+    open_streak: int = 0
+    turn_is_open: bool = False
 
 
 @dataclass
@@ -493,6 +495,8 @@ class WhisperQwenSTModel(nn.Module):
         user_prefix, assistant_prefix = self._streaming_user_audio_prompt_embeds(
             state.tgt_lang, is_final_turn=is_final_turn,
         )
+        if state.turn_is_open:
+            user_prefix = user_prefix[:, :0]
         turn_prompt = torch.cat([user_prefix, adapted_speech_embeds, assistant_prefix], dim=1)
 
         past_len = (
@@ -650,6 +654,9 @@ class WhisperQwenSTModel(nn.Module):
         is_final_turn: bool = False,
         audio_source_start_sample: int | None = None,
         samples_per_frame: int = 320,
+        open_empty: bool = False,
+        max_open_empty_turns: int = 8,
+        physical_final: bool | None = None,
     ) -> None:
         """Commit ONLY `[0, keep_audio_frames)` + `accepted_token_ids` to persistent Raw-KV.
 
@@ -660,7 +667,14 @@ class WhisperQwenSTModel(nn.Module):
         keep_f = max(0, min(int(keep_audio_frames), S))
         accepted = list(accepted_token_ids)
 
-        if keep_f > 0 or accepted:
+        from stage01.open_empty import transition
+        final = is_final_turn if physical_final is None else physical_final
+        action = transition(open_empty=open_empty, max_open_empty_turns=max_open_empty_turns,
+                            open_streak=state.open_streak, turn_is_open=state.turn_is_open,
+                            is_final_turn=final, is_empty_turn=not accepted)
+        if open_empty and final and keep_f != S:
+            raise ValueError("The last physical turn must drain the entire slice")
+        if open_empty or state.turn_is_open or keep_f > 0 or accepted:
             turn_start = (
                 int(state.past_key_values.get_seq_length())
                 if state.past_key_values is not None
@@ -669,21 +683,24 @@ class WhisperQwenSTModel(nn.Module):
             user_prefix, assistant_prefix = self._streaming_user_audio_prompt_embeds(
                 state.tgt_lang, is_final_turn=is_final_turn,
             )
-            self._append_embeds_to_state(state, user_prefix)
+            if action.write_prefix:
+                self._append_embeds_to_state(state, user_prefix)
             audio_start = int(state.past_key_values.get_seq_length())
             if keep_f > 0:
                 self._append_embeds_to_state(state, adapted_speech_embeds[:, :keep_f, :])
                 state.total_committed_audio_frames += keep_f
             audio_end = int(state.past_key_values.get_seq_length())
 
-            self._append_embeds_to_state(state, assistant_prefix)
-            text_start = int(state.past_key_values.get_seq_length())
-            if accepted:
-                self._append_embeds_to_state(state, self._encode_ids_embeds(accepted))
-                state.total_committed_text_tokens += len(accepted)
-                state.committed_token_ids.extend(accepted)
-            turn_end = self._encode_text_embeds("<|im_end|>\n")
-            self._append_embeds_to_state(state, turn_end)
+            text_start = audio_end
+            if not action.stay_open:
+                self._append_embeds_to_state(state, assistant_prefix)
+                text_start = int(state.past_key_values.get_seq_length())
+                if accepted:
+                    self._append_embeds_to_state(state, self._encode_ids_embeds(accepted))
+                    state.total_committed_text_tokens += len(accepted)
+                    state.committed_token_ids.extend(accepted)
+                turn_end = self._encode_text_embeds("<|im_end|>\n")
+                self._append_embeds_to_state(state, turn_end)
             text_end = int(state.past_key_values.get_seq_length())
 
             state.turn_spans.append(
@@ -701,6 +718,8 @@ class WhisperQwenSTModel(nn.Module):
                 )
             )
 
+        state.turn_is_open = action.next_turn_is_open
+        state.open_streak = action.next_open_streak
         state.turn_index += 1
 
         # Optional asymmetric Raw-KV pruning (drop oldest audio frames, keep translated text!)
