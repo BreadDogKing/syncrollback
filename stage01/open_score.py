@@ -1,5 +1,6 @@
 """Collect fully verified shards. Keep per-talk text and span data in controlled storage."""
 import json
+import warnings
 from pathlib import Path
 import sys
 
@@ -60,7 +61,9 @@ def pack(inputs, folder, cards, receipt):
 
 
 def judge(inputs, folder, qwen):
-    """Score previously unseen cumulative translations once per case and text."""
+    """Deprecated. Retained only to reproduce the historical all-C failure."""
+    warnings.warn("Uncalibrated dev30 judge returned C for all 622 novel records. "
+                  "Exclude its semantic labels from quality comparisons.", RuntimeWarning)
     items = load(folder/"novel.json")
     answers = load(inputs/"answers.json")
     output = []
@@ -93,7 +96,7 @@ def judge(inputs, folder, qwen):
             require(bool(torch.isfinite(values).all()), "Invalid judge scores")
             output.append(dict(case=k, text=text, prompt=prompt, label=codes[int(values.argmax())],
                                class_logits=values.tolist()))
-    publish(folder/"judge.json", dict(model="Qwen3-8B", classes="CDBXM", method="restricted_argmax",
+    publish(folder/"judge.json", dict(model="Qwen3-8B", deprecated=True, classes="CDBXM", method="restricted_argmax",
                                       blind=False, records=output))
 
 
@@ -121,7 +124,7 @@ def finish(inputs, folder, cards, receipt):
         rows = [data[f"b{i}_{j}.json"] for i in range(40)]
         require(len({r["key"] for r in rows}) == 40, "Duplicate benchmark item")
         variants[policy] = benchmark(rows, scores)
-    publish(folder/"complete.json", dict(receipt=receipt, dev=by_mode, benchmark=variants,
+    publish(folder/"complete.json", dict(receipt=receipt, dev=by_mode, dev_semantic_labels_valid=False, benchmark=variants,
              teacher=load(folder/"teacher.json"), novel=len(extra)))
 
 
