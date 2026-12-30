@@ -66,7 +66,7 @@ class FullTalkStream:
             raise ValueError("Do not combine whole-dialogue and legacy pruning")
         state = kwargs["state"]
         self.model.commit_turn(**kwargs)
-        removed = 0 if kwargs.get("is_final_turn") else compact(state)
+        removed = 0 if kwargs.get("physical_final") or kwargs.get("is_final_turn") else compact(state)
         length = int(state.past_key_values.get_seq_length())
         self.events.append((length, removed))
         if length >= HIGH + 2048:

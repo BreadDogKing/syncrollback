@@ -770,6 +770,8 @@ def stream_single_utterance(
         if is_final_turn:
             break
 
+    from stage01.k6_controls import check_receipts
+    check_receipts(turn_audits)
     full_prediction = "".join(emitted_text_parts).strip()
     omnisteval_instance = {
         "index": utt_id,
@@ -950,6 +952,7 @@ def run_stage1_dataset(
         if set(fixed_quotas_by_id) != {str(r.get("id") or r.get("utt_id") or "") for r in records}:
             raise ValueError("Fixed schedule does not cover the selected manifest shard")
         summary["fixed_schedule_name"] = "Fixed@" + fixed_schedule_arm
+        summary["budget_control"] = "Replay@" + fixed_schedule_arm
         summary["fixed_schedule_sha256"] = fixed_schedule_sha256
         summary["fixed_schedule_planned_old_frames"] = sum(
             int(value) for quotas in fixed_quotas_by_id.values() for value in quotas)
