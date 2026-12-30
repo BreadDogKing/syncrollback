@@ -66,7 +66,7 @@ python3 stage01/run_stage1_streaming.py \
     --tgt-lang zh \
     --policy selective_retain "${acoustic_args[@]}" \
     "${wait_args[@]}" --probe-ckpt "$PROBE_CKPT" \
-    --heads-json "${CKPT_DIR}/top8_heads_zh.json" \
+    --heads-json "${CKPT_DIR}/top6_heads_zh.json" \
     --chunk-ms "${CHUNK_MS}" \
     --device 0 &
 P1=$!
@@ -80,7 +80,7 @@ python3 stage01/run_stage1_streaming.py \
     --tgt-lang zh \
     --policy no_retain \
     "${wait_args[@]}" --probe-ckpt "$PROBE_CKPT" \
-    --heads-json "${CKPT_DIR}/top8_heads_zh.json" \
+    --heads-json "${CKPT_DIR}/top6_heads_zh.json" \
     --chunk-ms "${CHUNK_MS}" \
     --device 1 &
 P2=$!
@@ -94,7 +94,7 @@ python3 stage01/run_stage1_streaming.py \
     --tgt-lang de \
     --policy selective_retain "${acoustic_args[@]}" \
     "${wait_args[@]}" --probe-ckpt "$PROBE_CKPT" \
-    --heads-json "${CKPT_DIR}/top8_heads_de.json" \
+    --heads-json "${CKPT_DIR}/top6_heads_de.json" \
     --chunk-ms "${CHUNK_MS}" \
     --device 2 &
 P3=$!
@@ -108,7 +108,7 @@ python3 stage01/run_stage1_streaming.py \
     --tgt-lang de \
     --policy no_retain \
     "${wait_args[@]}" --probe-ckpt "$PROBE_CKPT" \
-    --heads-json "${CKPT_DIR}/top8_heads_de.json" \
+    --heads-json "${CKPT_DIR}/top6_heads_de.json" \
     --chunk-ms "${CHUNK_MS}" \
     --device 3 &
 P4=$!
@@ -125,7 +125,7 @@ python3 stage01/run_stage1_streaming.py \
     --tgt-lang zh \
     --policy fixed_holdback \
     "${wait_args[@]}" --probe-ckpt "$PROBE_CKPT" \
-    --heads-json "${CKPT_DIR}/top8_heads_zh.json" \
+    --heads-json "${CKPT_DIR}/top6_heads_zh.json" \
     --match-budget-from "${OUT_ROOT}/en_zh/selective_retain/turn_audit.jsonl" \
     --chunk-ms "${CHUNK_MS}" \
     --device 0 &
@@ -140,7 +140,7 @@ python3 stage01/run_stage1_streaming.py \
     --tgt-lang zh \
     --policy repeated_input \
     "${wait_args[@]}" --probe-ckpt "$PROBE_CKPT" \
-    --heads-json "${CKPT_DIR}/top8_heads_zh.json" \
+    --heads-json "${CKPT_DIR}/top6_heads_zh.json" \
     --match-budget-from "${OUT_ROOT}/en_zh/selective_retain/turn_audit.jsonl" \
     --chunk-ms "${CHUNK_MS}" \
     --device 1 &
@@ -155,7 +155,7 @@ python3 stage01/run_stage1_streaming.py \
     --tgt-lang de \
     --policy fixed_holdback \
     "${wait_args[@]}" --probe-ckpt "$PROBE_CKPT" \
-    --heads-json "${CKPT_DIR}/top8_heads_de.json" \
+    --heads-json "${CKPT_DIR}/top6_heads_de.json" \
     --match-budget-from "${OUT_ROOT}/en_de/selective_retain/turn_audit.jsonl" \
     --chunk-ms "${CHUNK_MS}" \
     --device 2 &
@@ -170,7 +170,7 @@ python3 stage01/run_stage1_streaming.py \
     --tgt-lang de \
     --policy repeated_input \
     "${wait_args[@]}" --probe-ckpt "$PROBE_CKPT" \
-    --heads-json "${CKPT_DIR}/top8_heads_de.json" \
+    --heads-json "${CKPT_DIR}/top6_heads_de.json" \
     --match-budget-from "${OUT_ROOT}/en_de/selective_retain/turn_audit.jsonl" \
     --chunk-ms "${CHUNK_MS}" \
     --device 3 &

@@ -42,7 +42,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from proposed_modules.adaptive_acoustic import AcousticDetector, C2_SHA256, PRESETS, tail_probabilities
 from proposed_modules.backbone_simulsense import WhisperQwenSTModel  # noqa: E402
-from proposed_modules.coverage_state import AudioColumnMap, CoverageState, LEGACY_K8  # noqa: E402
+from proposed_modules.coverage_state import AudioColumnMap, CoverageState, DEFAULT_READBACK_HEADS  # noqa: E402
 from proposed_modules.device_compat import (  # noqa: E402
     peak_memory_gb,
     resolve_device,
@@ -79,8 +79,14 @@ def load_probe_checkpoint(ckpt_path: str | Path, device: torch.device) -> WordCo
 
 def load_selected_heads(heads_json: str | Path) -> List[Tuple[int, int]]:
     data = json.loads(Path(heads_json).read_text(encoding="utf-8"))
-    raw = data.get("selected_heads", data)
-    return [(int(pair[0]), int(pair[1])) for pair in raw]
+    raw = data["selected_heads"] if isinstance(data, dict) else data
+    count = len(DEFAULT_READBACK_HEADS)
+    heads = [(int(layer), int(head)) for layer, head in raw[:count]]
+    if len(set(heads)) != count or any(min(pair) < 0 for pair in heads):
+        raise ValueError("Expected six distinct ranked Readback heads")
+    if len(raw) > count:
+        logger.info("Using only the first six ranked Readback heads")
+    return heads
 
 
 def _actual_mean_resubmitted_frames(audit_rows: Sequence[Dict[str, Any]]) -> float:
@@ -1091,6 +1097,8 @@ def main() -> None:
         if protocol_hash != args.protocol_sha256:
             parser.error("Frozen protocol SHA-256 does not match --protocol-sha256")
         protocol = json.loads(payload)
+        if args.policy in SEMANTIC_POLICIES and protocol["head_group"] != "Legacy-K6":
+            parser.error("Frozen head group differs from K6. Keep historical snapshots separate.")
         pins = protocol["inputs"]
         if args.policy in VERSIONED_POLICIES:
             config_inputs = exploration_config.get("pinned_inputs", {})
@@ -1123,7 +1131,7 @@ def main() -> None:
                 or args.whisper_left_context_ms != 15000 or args.whisper_padding_mask
                 or not args.whisper_do_normalize or not args.explicit_end_of_speech
                 or args.streaming_prompt_mode != "standard" or args.multiturn_adapter_dir
-                or protocol["head_group"] != "Legacy-K8" or protocol["empty_turn_policy"] != "E0"
+                or protocol["head_group"] not in ("Legacy-K6", "Legacy-K8") or protocol["empty_turn_policy"] != "E0"
                 or protocol["chunk_frames"] != 48 or protocol["max_tail_frames"] != 35
                 or args.policy not in SEMANTIC_POLICIES | {"no_retain", "fixed_holdback", "probe_only"}):
             parser.error("D_dev manifest or execution settings differ from the frozen protocol")
@@ -1189,12 +1197,9 @@ def main() -> None:
     wait_probe = probe if wait_only_path is not None and probe is not None else (
         load_probe_checkpoint(wait_only_path, dev) if wait_only_path else None)
     heads = load_selected_heads(args.heads_json) if args.heads_json else None
-    if args.defer_empty and (heads or args.policy in SEMANTIC_POLICIES):
-        heads = (heads or LEGACY_K8)[:6]
-        if len(set(heads)) != 6:
-            parser.error("Deferred Readback requires six distinct alignment heads")
-    observer = (FastDOAObserver(heads) if heads is not None
-                else FastDOAObserver(LEGACY_K8) if args.policy in SEMANTIC_POLICIES else None)
+    if heads is None and (args.policy in SEMANTIC_POLICIES or args.policy == "selective_retain"):
+        heads = DEFAULT_READBACK_HEADS
+    observer = FastDOAObserver(heads) if heads is not None else None
 
     fixed_mean = args.fixed_mean_frames
     if args.policy in {"fixed_holdback", "repeated_input"} and args.match_budget_from:

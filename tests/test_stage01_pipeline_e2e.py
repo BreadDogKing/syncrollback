@@ -868,10 +868,11 @@ def test_fold_and_measured_quota_cli_receipts(tmp_path, monkeypatch):
     manifest, digest = save("sample.jsonl", dict(id="s", talk="0", wav_path=str(wav), samples=30720, natural_end=True))
     probe, probe_hash = save("test.pt", {})
     _, checkpoint_hash = save("checkpoint.json", {})
-    path, pin = save("example.json", dict(
-        folds=folds, fold_calibration=cal, head_group="Legacy-K8", empty_turn_policy="E0",
+    settings = dict(
+        folds=folds, fold_calibration=cal, head_group="Legacy-K6", empty_turn_policy="E0",
         chunk_frames=48, max_tail_frames=35, inputs=dict(candidate=digest,
-        short_window_step500=checkpoint_hash, c2_weights=probe_hash)))
+        short_window_step500=checkpoint_hash, c2_weights=probe_hash))
+    path, pin = save("example.json", settings)
     common = ["run", "--manifest-jsonl", manifest, "--whisper-path", "tiny", "--qwen-path", "tiny",
               "--simulsense-dir", "tiny", "--tgt-lang", "zh", "--device", "cpu", "--chunk-ms", "960",
               "--explicit-end-of-speech", "--whisper-do-normalize", "--whisper-left-context-ms", "15000",
@@ -880,6 +881,13 @@ def test_fold_and_measured_quota_cli_receipts(tmp_path, monkeypatch):
     monkeypatch.setattr(runner.WhisperQwenSTModel, "from_simulsense_dir",
                         lambda **kwargs: _SemanticStreamingModel())
     monkeypatch.setattr(runner, "load_probe_checkpoint", lambda *args: _TailTruncationProbe())
+    # Never relabel a frozen K8 receipt as a K6 observation.
+    prior, digest = save("legacy.json", dict(settings, head_group="Legacy-K8"))
+    legacy = [prior if x == path else digest if x == pin else x for x in common]
+    monkeypatch.setattr(sys, "argv", legacy + ["--policy", "sync_rollback_full",
+                                                "--output-dir", str(tmp_path / "legacy")])
+    with pytest.raises(SystemExit):
+        runner.main()
     receipts = {}
     for arm in ("probe_only", "semantic_only", "sync_holdback_no_trunc", "sync_rollback_full"):
         dest = tmp_path/arm

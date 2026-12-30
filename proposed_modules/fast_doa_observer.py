@@ -27,6 +27,7 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor
 
+from .coverage_state import DEFAULT_READBACK_HEADS
 from .word_completeness_probe import CandidateBoundary, TailBoundaryCandidates
 
 
@@ -367,7 +368,7 @@ def coordinate_text_commit_and_tail_retention(
 class FastDOAObserver:
     """Observe exact post-token Readback rows and source-mapped audio KV spans."""
 
-    def __init__(self, selected_heads: Sequence[tuple[int, int]]) -> None:
+    def __init__(self, selected_heads: Sequence[tuple[int, int]] = DEFAULT_READBACK_HEADS) -> None:
         if not selected_heads:
             raise ValueError("selected_heads must contain at least one (layer_idx, head_idx) pair.")
         self.selected_heads = [(int(layer), int(head)) for layer, head in selected_heads]
@@ -496,7 +497,7 @@ def calibrate_top_alignment_heads(
     all_head_audio_attns: Tensor,
     gold_frame_spans: Sequence[tuple[int, int]],
     *,
-    top_k: int = 8,
+    top_k: int = 6,
     border_tolerance_frames: int = 2,
 ) -> list[tuple[int, int]]:
     """Select Top-K `(layer_idx, head_idx)` alignment heads on word-aligned dev samples."""

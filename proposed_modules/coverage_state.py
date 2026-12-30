@@ -87,6 +87,7 @@ class DraftEvidence:
 
 
 LEGACY_K8 = ((5, 4), (15, 11), (12, 24), (11, 10), (12, 25), (19, 27), (13, 10), (5, 13))
+DEFAULT_READBACK_HEADS = LEGACY_K8[:6]
 # Pre-existing Legacy frontier calibration, independent of the candidate talks.
 LEGACY_LOW = 0.44550129771232605
 LEGACY_HIGH = 4.700000000000003
