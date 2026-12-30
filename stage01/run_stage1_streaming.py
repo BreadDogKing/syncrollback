@@ -65,6 +65,8 @@ from stage01.stage1_sharding import partition_records, summarize_stage1_run  # n
 from stage01.train_probe import load_wav_segment  # noqa: E402
 from stage01.causal_boundaries import CAP, CHUNK, FRAME, acoustic_plan, reference_cut
 from stage01.ddev_review import resolve_ddev_run_config
+from stage01.k6_controls import check_receipts, control_schedule
+from stage01.k6_guards import BodyRecovery, SpeechDebt, restrict_tail
 
 logger = logging.getLogger(__name__)
 
@@ -252,10 +254,15 @@ def stream_single_utterance(
     tau_commit: float = .5,
     tau_hes: Optional[float] = None,
     coverage_options: Optional[dict] = None,
+    strict_receipts: bool = False,
+    tail_guard: Optional[str] = None,
+    extra_limit: int = 12,
+    body_recovery: Optional[BodyRecovery] = None,
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
     """Run one full streaming utterance/talk and return `(omnisteval_instance, turn_audit_rows)`."""
     if type(natural_end) is not bool:
         raise ValueError("natural_end must identify a real end or a cropped window")
+    strict_receipts = strict_receipts or getattr(model, "requires_source_receipts", False)
     sr = model.sample_rate
     spf = model.samples_per_frame  # 320 samples = 20 ms
     chunk_samples = max(spf, int(round(sr * (chunk_ms / 1000.0))))
@@ -285,6 +292,21 @@ def stream_single_utterance(
             raise ValueError("Adaptive mode requires a C2 acoustic policy without a trigger override")
         if (sr, chunk_samples, spf, max_retain_frames) != (16000, CHUNK, FRAME, CAP):
             raise ValueError("Adaptive mode requires 16 kHz, 960 ms, 20 ms frames and cap 35")
+    if tail_guard is not None or body_recovery is not None:
+        if (defer_empty or empty_wait_turns or acoustic_detector is None
+                or acoustic_detector.mode != "balanced" or probe is None):
+            raise ValueError("Development guards require balanced C2 without legacy recovery or deferral")
+        strict_receipts = True
+    if tail_guard is not None:
+        if (tail_guard not in ("closed", "revoked") or type(extra_limit) is not int
+                or not 0 <= extra_limit <= 12 or policy not in ("sync_rollback_full", "sync_holdback_no_trunc")
+                or (tail_guard == "revoked" and policy != "sync_rollback_full")):
+            raise ValueError("Invalid development tail protection")
+    debt = None
+    if body_recovery is not None:
+        if policy != "probe_only" or not isinstance(body_recovery, BodyRecovery):
+            raise ValueError("Body recovery requires probe_only and explicit thresholds")
+        debt = SpeechDebt(body_recovery, model.tokenizer, model._stop_token_ids)
     semantic_policy = policy in SEMANTIC_POLICIES
     independent = online or policy in {"mfa_word_holdback", "pre_decode_fixed", "pre_decode_mfa"}
     if independent:
@@ -356,13 +378,24 @@ def stream_single_utterance(
             model, context_wav, cur_samples, defer_empty)
         S = int(adapted_embeds.shape[1])
         received = {}
+        source_verified = bool(slice_info and cur_samples and
+                               all(part.get("slice") for part in slice_info.get("encoder_segments", [])))
+        if strict_receipts and not source_verified:
+            raise ValueError("Missing measured source coordinates")
         if slice_info and cur_samples:
+            if any(type(slice_info.get(k)) is not int or slice_info[k] < 0
+                   for k in ("encoder_start_sample", "raw_start_frame", "raw_end_frame")):
+                raise ValueError("Invalid source coordinates")
             origin = slice_info["encoder_start_sample"]
             raw_start = origin + slice_info["raw_start_frame"] * spf
             if (S != int(raw_whisper_states.shape[1])
                     or S != slice_info["raw_end_frame"] - slice_info["raw_start_frame"]):
                 raise ValueError("Raw and adapted speech lengths disagree")
             old = min(S, max(0, (cursor - raw_start) // spf))
+            if strict_receipts and (raw_start != cursor - carried_samples or old * spf != carried_samples
+                                    or abs(raw_start + S * spf - next_cursor) >= spf
+                                    or (not is_final_turn and raw_start + S * spf != next_cursor)):
+                raise ValueError("Measured source slice differs from the pending input")
             actual_resubmitted_old_frames = old
             received = dict(**slice_info, raw_slice_start_sample=raw_start, adapted_valid_frames=S,
                             llm_old_end_sample=raw_start + old * spf, carried_samples=carried_samples,
@@ -448,11 +481,15 @@ def stream_single_utterance(
             visible = int(draft_embeds.shape[1])
             active_frames = int((activity[:visible][-96:] >= .5).sum().item())
             recover = active_frames >= 8
+        offer_body = False
+        if debt is not None and not is_final_turn:
+            offer_body = debt.observe(source_frame_start, channels[0, 2].tolist(), final=False)
         draft_out = model.draft_turn(
             state=state, adapted_speech_embeds=draft_embeds,
             observer=observer if observe_draft else None,
             max_new_tokens=max_new_tokens, is_final_turn=speech_ended,
             source_frame_start=source_frame_start,
+            **({"body_recovery": debt} if offer_body else {}),
             **({"recover_empty": True, "recovery_stop_ceiling": recovery_stop_ceiling,
                 "recovery_candidate_floor": recovery_candidate_floor} if recover else {}),
         )
@@ -528,6 +565,10 @@ def stream_single_utterance(
                 acoustic_fallback=bool(acoustic_selection["fallback"]),
                 final=is_final_turn, abstain=observer_abstain, empty_policy=empty_policy,
                 tau_commit=tau_commit, tau_hes=tau_hes, flush_frames=clause_flush_silence_frames)
+            if tail_guard is not None and not is_final_turn:
+                restrict_tail(semantic_audit, coverage_state, acoustic=acoustic_frames,
+                              end=source_frame_start + S, limit=extra_limit,
+                              protect_only=tail_guard == "revoked")
             semantic_step3_ids = semantic_audit["accepted_prefix"]
             semantic_audit.update(actual_resubmitted_old_frames=actual_resubmitted_old_frames,
                                   sampling_temperature=sampling_temperature,
@@ -655,8 +696,8 @@ def stream_single_utterance(
                 audio_source_start_sample=source_start_sample,
                 samples_per_frame=spf,
                 max_kv_len=max_kv_len,
-                **(dict(open_empty=True, max_open_empty_turns=max_open_empty_turns,
-                        physical_final=is_final_turn) if open_empty else {}),
+                physical_final=is_final_turn,
+                **(dict(open_empty=True, max_open_empty_turns=max_open_empty_turns) if open_empty else {}),
                 **({"is_final_turn": speech_ended} if getattr(model, "explicit_end_of_speech", False) else {}),
             )
 
@@ -667,6 +708,11 @@ def stream_single_utterance(
 
         accepted_text = model.tokenizer.decode(accepted_ids, skip_special_tokens=True)
         wait_audit = {}
+        if debt is not None:
+            wait_audit.update(unique_active_backlog=debt.active, recovery_eligible=offer_body,
+                              recovery_body_mass=draft_out.recovery_body_mass,
+                              initial_stop_overridden=draft_out.initial_stop_overridden)
+            debt.committed(accepted_text)
         if empty_wait_turns:
             wait_audit = dict(empty_wait_turns=empty_wait_turns, empty_streak_before=empty_streak,
                               recent_active_frames=active_frames, recovery_enabled=recover,
@@ -752,7 +798,8 @@ def stream_single_utterance(
                 "truncated_suffix": list(draft_out.draft_token_ids[len(accepted_ids):]),
                 **({"coverage_state": semantic_audit} if semantic_policy else {}),
                 **received,
-                "received_start_sample": cursor - carried_samples,
+                "source_verified": source_verified,
+                "received_start_sample": source_start_sample,
                 "new_start_sample": cursor,
                 "end_sample": next_cursor,
                 "accepted_tokens": len(accepted_ids),
@@ -770,8 +817,7 @@ def stream_single_utterance(
         if is_final_turn:
             break
 
-    from stage01.k6_controls import check_receipts
-    check_receipts(turn_audits)
+    check_receipts(turn_audits, strict=strict_receipts, samples=total_samples, spf=spf, chunk=chunk_samples)
     full_prediction = "".join(emitted_text_parts).strip()
     omnisteval_instance = {
         "index": utt_id,
@@ -818,9 +864,42 @@ def run_stage1_dataset(
     frozen_protocol_sha256: Optional[str] = None,
     fixed_schedule_sha256: Optional[str] = None,
     fixed_schedule_arm: Optional[str] = None,
+    budget_control: Optional[str] = None,
+    budget_seed: Optional[int] = None,
+    cut_offset: int = 0,
+    manifest_offset: int = 0,
+    strict_receipts: bool = False,
     exploration_config_bytes: Optional[bytes] = None,
 ) -> Dict[str, Any]:
     """Run a manifest with an explicit boolean natural_end on every record."""
+    control = budget_control
+    if any(type(n) is not int or n < 0 for n in (cut_offset, manifest_offset)):
+        raise ValueError("Invalid manifest offset")
+    if fixed_quotas_by_id is not None:
+        if not fixed_schedule_arm or policy != "fixed_holdback":
+            raise ValueError("Fixed schedules require a named source arm")
+        if control is None and frozen_protocol_sha256 is None:
+            raise ValueError("Declare budget_control for non-frozen schedules")
+        control = control or "Replay@" + fixed_schedule_arm
+        if control not in {"Replay@" + fixed_schedule_arm, "Uniform@clip", "Shuffle@clip"}:
+            raise ValueError("Control and source arm disagree")
+        if set(fixed_quotas_by_id) != {str(r.get("id") or r.get("utt_id") or "") for r in records}:
+            raise ValueError("Fixed schedule does not cover manifest")
+    elif control is not None and control not in {"Const-R", "FrozenGlobalFixed@dev"}:
+        raise ValueError("Control requires source schedules")
+    if control is not None and policy != "fixed_holdback":
+        raise ValueError("Budget controls require fixed_holdback")
+    if (control == "Shuffle@clip" and type(budget_seed) is not int
+            or control != "Shuffle@clip" and budget_seed is not None):
+        raise ValueError("Supply a seed only for Shuffle@clip")
+    if budget_control is not None:
+        if frozen_protocol_sha256 or ddev_parameters_by_id is not None or defer_empty:
+            raise ValueError("Explicit budget experiments require an independent run")
+        defer_empty = False
+        strict_receipts = True
+    if control and len({r.get("id") or r.get("utt_id") for r in records}) != len(records):
+        raise ValueError("Duplicate manifest ID in budget control")
+    budget_rows = []
     if open_empty:
         if defer_empty or frozen_protocol_sha256 or ddev_parameters_by_id is not None:
             raise ValueError("Open-Empty requires a separate unfrozen run without deferral")
@@ -859,6 +938,15 @@ def run_stage1_dataset(
             offset_sec=float(rec.get("offset_sec", 0.0)),
             duration_sec=rec.get("duration_sec"),
         )
+        if control:
+            chunk = max(model.samples_per_frame, int(round(model.sample_rate * chunk_ms / 1000)))
+            cuts = max(0, (len(wav) - 1) // chunk)
+            seed = budget_seed + manifest_offset + idx if budget_seed is not None else None
+            row_fixed_quotas = control_schedule(control, cuts, cut_offset, mean=fixed_mean_frames,
+                                                source=row_fixed_quotas, seed=seed)
+            budget_rows.append(dict(utt_id=utt_id, manifest_index=manifest_offset + idx,
+                                    cut_offset=cut_offset, cuts=cuts, seed=seed, planned=sum(row_fixed_quotas)))
+            cut_offset += cuts
         inst, audits = stream_single_utterance(
             model=model,
             wav=wav,
@@ -884,8 +972,12 @@ def run_stage1_dataset(
             enable_external_tail_truncation=enable_external_tail_truncation,
             max_kv_len=max_kv_len,
             fixed_quotas=row_fixed_quotas,
-            natural_end=rec["natural_end"],
+            natural_end=rec["natural_end"], strict_receipts=strict_receipts,
         )
+        if control:
+            if [row["R_frames"] for row in audits] != row_fixed_quotas + [0]:
+                raise ValueError("Control schedule mismatch")
+            budget_rows[-1]["actual"] = sum(row["actual_resubmitted_old_frames"] for row in audits)
         if parameter_row is not None:
             planned = [r["R_frames"] for r in audits]
             actual = [r["actual_resubmitted_old_frames"] for r in audits]
@@ -946,16 +1038,20 @@ def run_stage1_dataset(
         (output_dir / "exploration_config.json").write_bytes(exploration_config_bytes)
         (output_dir / "exploration_config.json.sha256").write_text(
             f"{config_hash}  exploration_config.json\n", encoding="utf-8")
-    if fixed_quotas_by_id is not None:
-        if policy != "fixed_holdback" or fixed_schedule_arm is None:
-            raise ValueError("Measured Fixed@* schedules require fixed_holdback and a named dynamic arm")
-        if set(fixed_quotas_by_id) != {str(r.get("id") or r.get("utt_id") or "") for r in records}:
-            raise ValueError("Fixed schedule does not cover the selected manifest shard")
-        summary["fixed_schedule_name"] = "Fixed@" + fixed_schedule_arm
-        summary["budget_control"] = "Replay@" + fixed_schedule_arm
-        summary["fixed_schedule_sha256"] = fixed_schedule_sha256
-        summary["fixed_schedule_planned_old_frames"] = sum(
-            int(value) for quotas in fixed_quotas_by_id.values() for value in quotas)
+    summary["source_verified"] = bool(all_audits) and all(t["source_verified"] for t in all_audits)
+    if control:
+        historical = budget_control is None and control.startswith("Replay@")
+        summary.update(budget_control=control, budget_manifest=budget_rows, budget_seed=budget_seed,
+                       fixed_schedule_name="Fixed@" + fixed_schedule_arm if historical else control,
+                       fixed_schedule_arm=fixed_schedule_arm, fixed_schedule_sha256=fixed_schedule_sha256,
+                       fixed_schedule_planned_old_frames=sum(t["planned"] for t in budget_rows))
+        if control == "FrozenGlobalFixed@dev":
+            summary["frozen_rate"] = [3170, 325]
+        elif control == "Const-R":
+            summary["constant_frames"] = int(fixed_mean_frames)
+    elif policy == "fixed_holdback":
+        summary["budget_control"] = "FixedBudgetHoldbackController"
+        summary["fixed_mean_frames"] = fixed_mean_frames
     (output_dir / "run_summary.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
     )
@@ -989,6 +1085,7 @@ def main() -> None:
     parser.add_argument("--tau-hes", type=float)
     parser.add_argument("--frozen-protocol-json", default="")
     parser.add_argument("--protocol-sha256", default="")
+    parser.add_argument("--strict-receipts", action="store_true")
     parser.add_argument("--fixed-schedules-json", default="")
     parser.add_argument("--fixed-schedules-sha256", default="")
     parser.add_argument("--fixed-schedule-arm", choices=["probe_only", "semantic_only",
@@ -1238,7 +1335,7 @@ def main() -> None:
         fixed_quotas_by_id=fixed_quotas_by_id,
         frozen_protocol_sha256=protocol_hash,
         fixed_schedule_sha256=schedule_hash,
-        fixed_schedule_arm=args.fixed_schedule_arm or None,
+        fixed_schedule_arm=args.fixed_schedule_arm or None, strict_receipts=args.strict_receipts,
         exploration_config_bytes=exploration_config_bytes,
     )
     if acoustic_detector is not None or args.empty_wait_turns:

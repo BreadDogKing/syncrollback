@@ -185,6 +185,7 @@ class DraftTurnOutput:
     audio_column_map: list[dict[str, int | None]] = field(default_factory=list)
     observer_abstain: bool = False
     initial_stop_overridden: bool = False
+    recovery_body_mass: Optional[float] = None
 
 
 def _clone_dynamic_cache(past_key_values: Any) -> Any:
@@ -484,6 +485,7 @@ class WhisperQwenSTModel(nn.Module):
         temperature: float = 0.0,
         source_frame_start: int | None = None,
         recover_empty: bool = False,
+        body_recovery=None,
         recovery_stop_ceiling: float = .50,
         recovery_candidate_floor: float = .05,
     ) -> DraftTurnOutput:
@@ -539,6 +541,7 @@ class WhisperQwenSTModel(nn.Module):
         draft_probs: List[float] = []
         hit_eos = False
         initial_stop_overridden = False
+        recovery_body_mass = None
 
         with fast_doa_observer_context(observer):
             with autocast_context(self.device, self.dtype):
@@ -562,7 +565,13 @@ class WhisperQwenSTModel(nn.Module):
                     next_id = int(torch.argmax(next_logits, dim=-1).item())
                 # Only reconsider an actual first-step stop. Keep the original
                 # probability for the truncation policy and subsequent EOS intact.
-                if (_step == 0 and recover_empty and not is_final_turn and temperature <= 1e-6
+                if (_step == 0 and body_recovery is not None and not is_final_turn
+                        and temperature <= 1e-6 and next_id in self._stop_token_ids):
+                    choice, recovery_body_mass = body_recovery.choose(probs[0], first_step_stop_prob.item())
+                    if choice is not None:
+                        next_id = choice
+                        initial_stop_overridden = True
+                elif (_step == 0 and recover_empty and not is_final_turn and temperature <= 1e-6
                         and next_id in self._stop_token_ids
                         and first_step_stop_prob.item() <= recovery_stop_ceiling):
                     excluded = set(self._stop_token_ids) | set(getattr(self.tokenizer, "all_special_ids", ()))
@@ -639,6 +648,7 @@ class WhisperQwenSTModel(nn.Module):
             audio_column_map=audio_column_map,
             observer_abstain=observer_abstain,
             initial_stop_overridden=initial_stop_overridden,
+            recovery_body_mass=recovery_body_mass,
         )
 
     @torch.inference_mode()
