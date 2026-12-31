@@ -1,5 +1,7 @@
 # SyncRollback 评审资料包
 
+**2026-12-31 全量 VC 结果与离线校验包**　[CO250/CO500 双测试集整场 37 场矩阵、Dev 2×2、K6 预算/正交/校准、EOS R2 与 BodyRecovery 开发集验证](docs/experiments/vc_results_20261231/README.md)。纯 Python 标准库一键校验：`python3 scripts/verify_public_results.py`。
+
 **Readback 默认使用 6 头。** 常规排序文件取前六个不同位置，头号以零为起点。新的校准输出使用 `top6_heads_zh.json` 和 `top6_heads_de.json`。独立 C2 路径不启用覆盖决策。 [A18 Open-Empty 500 开发片段测试与等配额对照](docs/experiments/open_empty_20261230/K6.md)
 
 **2026-12-30 评审入口**　[四臂训练、九臂长录音结果及未解决问题](docs/experiments/open_empty_20261230/README.md)。以原始零留尾为主基线，列出已完成评分和待评分方案。下文保留原阶段记录。

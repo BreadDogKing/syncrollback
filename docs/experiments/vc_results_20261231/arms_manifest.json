@@ -1,0 +1,252 @@
+{
+  "runs": {
+    "en_zh_co_fulltalk_20261231_r1": {
+      "arms": {
+        "a18_co_250_c2": {
+          "adaptive": true,
+          "checkpoint": "runs/en_zh_open_empty_500_20261229_r1/train/A18_closed/step_250",
+          "expected": {
+            "merged_qwen": "e93725ed1415aa95f0cb7e63f7d8aab6cf7c6b8b6282a0fd07690ae32daf1a51",
+            "new_lora": "250d4e8a30b096562164411c975b7e84674a7fbea2c857d2a57b08c3d77a7d03",
+            "speech_adapter": "9f5489d1b483d2245e2e9ef231c75cb9b5d3c460a1abd6ac40a77fffc9c3cb06",
+            "whisper": "b70383824b01c01e9340e5e91b4c81fb43e81acf87b791e454c2b9d3e27d8285"
+          },
+          "opened": true,
+          "sha": "0db6c000f99156941cd6f4060c79188654cb71d71f3bff86a24dd8043a54a75e"
+        },
+        "a18_co_500_c2": {
+          "adaptive": true,
+          "checkpoint": "runs/en_zh_open_empty_500_20261229_r1/train/A18_closed/step_500",
+          "expected": {
+            "merged_qwen": "e93725ed1415aa95f0cb7e63f7d8aab6cf7c6b8b6282a0fd07690ae32daf1a51",
+            "new_lora": "ffe61105dbb77563a9bc42a953061eaec9fbd86e2ca4e21d5e7c5df884588d1e",
+            "speech_adapter": "0cd866fec62c6a92ba5cfbb75f6dc8bc61fae3f1b396885c8479db5ec21931b1",
+            "whisper": "b70383824b01c01e9340e5e91b4c81fb43e81acf87b791e454c2b9d3e27d8285"
+          },
+          "opened": true,
+          "sha": "24025e5d0eb28020c05920dae87b5a5461540b6a8f81216d55de9580fa2c231c"
+        }
+      },
+      "complete": {
+        "arms": {
+          "a18_co_250_c2": "done",
+          "a18_co_500_c2": "done"
+        },
+        "children": {},
+        "pid": 461456,
+        "time": "2026-12-31T02:39:34+08:00"
+      }
+    },
+    "en_zh_dev_body_recovery_20261231_r1": {
+      "arms": {
+        "co500": {
+          "adaptive": true,
+          "checkpoint": "runs/en_zh_open_empty_500_20261229_r1/train/A18_closed/step_500",
+          "expected": {
+            "merged_qwen": "e93725ed1415aa95f0cb7e63f7d8aab6cf7c6b8b6282a0fd07690ae32daf1a51",
+            "new_lora": "ffe61105dbb77563a9bc42a953061eaec9fbd86e2ca4e21d5e7c5df884588d1e",
+            "speech_adapter": "0cd866fec62c6a92ba5cfbb75f6dc8bc61fae3f1b396885c8479db5ec21931b1",
+            "whisper": "b70383824b01c01e9340e5e91b4c81fb43e81acf87b791e454c2b9d3e27d8285"
+          },
+          "opened": true,
+          "sha": "24025e5d0eb28020c05920dae87b5a5461540b6a8f81216d55de9580fa2c231c"
+        },
+        "oo500": {
+          "adaptive": true,
+          "checkpoint": "runs/en_zh_open_empty_500_20261229_r1/train/A18_open/step_500",
+          "expected": {
+            "merged_qwen": "e93725ed1415aa95f0cb7e63f7d8aab6cf7c6b8b6282a0fd07690ae32daf1a51",
+            "new_lora": "0365e3708b316860afc604c3f5e1ee0e0af028f4c93883d3b92c508df03ad0d5",
+            "speech_adapter": "531681727c6c4d7346c3ac688ee6b98abc22f1eece97f523344dda76d5cb923f",
+            "whisper": "b70383824b01c01e9340e5e91b4c81fb43e81acf87b791e454c2b9d3e27d8285"
+          },
+          "opened": true,
+          "sha": "1a03aa93cb0293a1323dd23f84e4bf41be78b2b5e7101146fe4d9ca67e390a75"
+        }
+      },
+      "complete": {
+        "status": "done",
+        "time": "2026-12-31T02:40:32+08:00"
+      }
+    },
+    "en_zh_fulltalk_addendum_20261230_r1": {
+      "arms": {
+        "a0_open_500_c2": {
+          "adaptive": true,
+          "checkpoint": "runs/en_zh_open_empty_500_20261229_r1/train/A0_open/step_500",
+          "expected": {
+            "merged_qwen": "e93725ed1415aa95f0cb7e63f7d8aab6cf7c6b8b6282a0fd07690ae32daf1a51",
+            "new_lora": "e5080dba9140e0d4a77b94ee30513accd69111cb68ef08183bded12f30b70827",
+            "speech_adapter": "89b0f5a2ab86b9eca688b2768249274365442b9d17b24388ef3fb5ecb0cee9ed",
+            "whisper": "b70383824b01c01e9340e5e91b4c81fb43e81acf87b791e454c2b9d3e27d8285"
+          },
+          "opened": true,
+          "sha": "efd7d895741cbaee37b16f2a2c6ffa6233d73f5677f9c7408d12cb8687d80f81"
+        },
+        "a18_closed_500_c2": {
+          "adaptive": true,
+          "checkpoint": "runs/en_zh_open_empty_500_20261229_r1/train/A18_closed/step_500",
+          "expected": {
+            "merged_qwen": "e93725ed1415aa95f0cb7e63f7d8aab6cf7c6b8b6282a0fd07690ae32daf1a51",
+            "new_lora": "ffe61105dbb77563a9bc42a953061eaec9fbd86e2ca4e21d5e7c5df884588d1e",
+            "speech_adapter": "0cd866fec62c6a92ba5cfbb75f6dc8bc61fae3f1b396885c8479db5ec21931b1",
+            "whisper": "b70383824b01c01e9340e5e91b4c81fb43e81acf87b791e454c2b9d3e27d8285"
+          },
+          "opened": false,
+          "sha": "24025e5d0eb28020c05920dae87b5a5461540b6a8f81216d55de9580fa2c231c"
+        }
+      },
+      "complete": {
+        "arms": {
+          "a0_open_500_c2": "done",
+          "a18_closed_500_c2": "done"
+        },
+        "children": {},
+        "pid": 113703,
+        "time": "2026-12-30T14:55:40+08:00"
+      }
+    },
+    "en_zh_fulltalk_addendum_20261230_r1_dev": {
+      "arms": {
+        "dev_cc250": {
+          "adaptive": true,
+          "checkpoint": "runs/en_zh_open_empty_500_20261229_r1/train/A18_closed/step_250",
+          "expected": {
+            "merged_qwen": "e93725ed1415aa95f0cb7e63f7d8aab6cf7c6b8b6282a0fd07690ae32daf1a51",
+            "new_lora": "250d4e8a30b096562164411c975b7e84674a7fbea2c857d2a57b08c3d77a7d03",
+            "speech_adapter": "9f5489d1b483d2245e2e9ef231c75cb9b5d3c460a1abd6ac40a77fffc9c3cb06",
+            "whisper": "b70383824b01c01e9340e5e91b4c81fb43e81acf87b791e454c2b9d3e27d8285"
+          },
+          "opened": false,
+          "sha": "0db6c000f99156941cd6f4060c79188654cb71d71f3bff86a24dd8043a54a75e"
+        },
+        "dev_co500": {
+          "adaptive": true,
+          "checkpoint": "runs/en_zh_open_empty_500_20261229_r1/train/A18_closed/step_500",
+          "expected": {
+            "merged_qwen": "e93725ed1415aa95f0cb7e63f7d8aab6cf7c6b8b6282a0fd07690ae32daf1a51",
+            "new_lora": "ffe61105dbb77563a9bc42a953061eaec9fbd86e2ca4e21d5e7c5df884588d1e",
+            "speech_adapter": "0cd866fec62c6a92ba5cfbb75f6dc8bc61fae3f1b396885c8479db5ec21931b1",
+            "whisper": "b70383824b01c01e9340e5e91b4c81fb43e81acf87b791e454c2b9d3e27d8285"
+          },
+          "opened": true,
+          "sha": "24025e5d0eb28020c05920dae87b5a5461540b6a8f81216d55de9580fa2c231c"
+        },
+        "dev_oc500": {
+          "adaptive": true,
+          "checkpoint": "runs/en_zh_open_empty_500_20261229_r1/train/A18_open/step_500",
+          "expected": {
+            "merged_qwen": "e93725ed1415aa95f0cb7e63f7d8aab6cf7c6b8b6282a0fd07690ae32daf1a51",
+            "new_lora": "0365e3708b316860afc604c3f5e1ee0e0af028f4c93883d3b92c508df03ad0d5",
+            "speech_adapter": "531681727c6c4d7346c3ac688ee6b98abc22f1eece97f523344dda76d5cb923f",
+            "whisper": "b70383824b01c01e9340e5e91b4c81fb43e81acf87b791e454c2b9d3e27d8285"
+          },
+          "opened": false,
+          "sha": "1a03aa93cb0293a1323dd23f84e4bf41be78b2b5e7101146fe4d9ca67e390a75"
+        },
+        "dev_oo250": {
+          "adaptive": true,
+          "checkpoint": "runs/en_zh_open_empty_500_20261229_r1/train/A18_open/step_250",
+          "expected": {
+            "merged_qwen": "e93725ed1415aa95f0cb7e63f7d8aab6cf7c6b8b6282a0fd07690ae32daf1a51",
+            "new_lora": "f880c59e843b0af6bfef3d85ff5dccf12707bcc675abf13594e7d78dbb144f2b",
+            "speech_adapter": "1e34d9c8026c8d405105dca167c702a98be1b71bf759867a065be08453134951",
+            "whisper": "b70383824b01c01e9340e5e91b4c81fb43e81acf87b791e454c2b9d3e27d8285"
+          },
+          "opened": true,
+          "sha": "332b843a8fae6bb1a92ea3ddfc549e4fe025480f9ad82b3eed0fa488790c9d24"
+        }
+      },
+      "complete": {
+        "arms": {
+          "dev_cc250": "done",
+          "dev_co500": "done",
+          "dev_oc500": "done",
+          "dev_oo250": "done"
+        },
+        "children": {},
+        "pid": 113919,
+        "time": "2026-12-30T11:21:16+08:00"
+      }
+    },
+    "en_zh_k6_eos_repair_20261230_r2": {
+      "arms": {
+        "k6dev": {
+          "adaptive": true,
+          "checkpoint": "runs/en_zh_open_empty_500_20261229_r1/train/A18_open/step_500",
+          "expected": {
+            "merged_qwen": "e93725ed1415aa95f0cb7e63f7d8aab6cf7c6b8b6282a0fd07690ae32daf1a51",
+            "new_lora": "0365e3708b316860afc604c3f5e1ee0e0af028f4c93883d3b92c508df03ad0d5",
+            "speech_adapter": "531681727c6c4d7346c3ac688ee6b98abc22f1eece97f523344dda76d5cb923f",
+            "whisper": "b70383824b01c01e9340e5e91b4c81fb43e81acf87b791e454c2b9d3e27d8285"
+          },
+          "opened": true,
+          "sha": "1a03aa93cb0293a1323dd23f84e4bf41be78b2b5e7101146fe4d9ca67e390a75"
+        }
+      },
+      "complete": {
+        "clips": 40,
+        "failed": [],
+        "finished": 8,
+        "gates": 8,
+        "id": "job-179861012081627803319-researcher",
+        "pid": 3394474,
+        "talks": 8,
+        "time": "2026-12-30T15:14:17+08:00"
+      }
+    },
+    "en_zh_k6_factor_20261230_r1": {
+      "arms": {
+        "dev_co250": {
+          "adaptive": true,
+          "checkpoint": "runs/en_zh_open_empty_500_20261229_r1/train/A18_closed/step_250",
+          "expected": {
+            "merged_qwen": "e93725ed1415aa95f0cb7e63f7d8aab6cf7c6b8b6282a0fd07690ae32daf1a51",
+            "new_lora": "250d4e8a30b096562164411c975b7e84674a7fbea2c857d2a57b08c3d77a7d03",
+            "speech_adapter": "9f5489d1b483d2245e2e9ef231c75cb9b5d3c460a1abd6ac40a77fffc9c3cb06",
+            "whisper": "b70383824b01c01e9340e5e91b4c81fb43e81acf87b791e454c2b9d3e27d8285"
+          },
+          "opened": true,
+          "sha": "0db6c000f99156941cd6f4060c79188654cb71d71f3bff86a24dd8043a54a75e"
+        },
+        "dev_oc250": {
+          "adaptive": true,
+          "checkpoint": "runs/en_zh_open_empty_500_20261229_r1/train/A18_open/step_250",
+          "expected": {
+            "merged_qwen": "e93725ed1415aa95f0cb7e63f7d8aab6cf7c6b8b6282a0fd07690ae32daf1a51",
+            "new_lora": "f880c59e843b0af6bfef3d85ff5dccf12707bcc675abf13594e7d78dbb144f2b",
+            "speech_adapter": "1e34d9c8026c8d405105dca167c702a98be1b71bf759867a065be08453134951",
+            "whisper": "b70383824b01c01e9340e5e91b4c81fb43e81acf87b791e454c2b9d3e27d8285"
+          },
+          "opened": false,
+          "sha": "332b843a8fae6bb1a92ea3ddfc549e4fe025480f9ad82b3eed0fa488790c9d24"
+        }
+      },
+      "complete": {
+        "arms": {
+          "dev_co250": "done",
+          "dev_oc250": "done"
+        },
+        "children": {},
+        "pid": 2828714,
+        "time": "2026-12-30T14:44:23+08:00"
+      }
+    },
+    "en_zh_k6_zero_20261230_r1": {
+      "arms": {
+        "k6dev": {
+          "adaptive": true,
+          "checkpoint": "runs/en_zh_open_empty_500_20261229_r1/train/A18_open/step_500",
+          "expected": {
+            "merged_qwen": "e93725ed1415aa95f0cb7e63f7d8aab6cf7c6b8b6282a0fd07690ae32daf1a51",
+            "new_lora": "0365e3708b316860afc604c3f5e1ee0e0af028f4c93883d3b92c508df03ad0d5",
+            "speech_adapter": "531681727c6c4d7346c3ac688ee6b98abc22f1eece97f523344dda76d5cb923f",
+            "whisper": "b70383824b01c01e9340e5e91b4c81fb43e81acf87b791e454c2b9d3e27d8285"
+          },
+          "opened": true,
+          "sha": "1a03aa93cb0293a1323dd23f84e4bf41be78b2b5e7101146fe4d9ca67e390a75"
+        }
+      }
+    }
+  }
+}
