@@ -49,6 +49,55 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+INDEPENDENT_CI_KEYS = (
+    "xl_raw_paired_95",
+    "xl_empty_zero_paired_95",
+    "xl_nonbody_zero_ref_weighted_paired_95",
+    "xxl_raw_paired_95",
+    "xxl_empty_zero_paired_95",
+    "xxl_nonbody_zero_ref_weighted_paired_95",
+    "laal_ms_paired_95",
+)
+
+
+def _check_ci_record(rec: dict, label: str, rows_a: list[dict[str, str]] | None = None, rows_b: list[dict[str, str]] | None = None) -> None:
+    for k in INDEPENDENT_CI_KEYS:
+        check(k in rec, f"missing CI key {k} in {label}")
+        bounds = rec[k]
+        check(isinstance(bounds, list) and len(bounds) == 2, f"invalid CI shape {k} in {label}")
+        lo, hi = float(bounds[0]), float(bounds[1])
+        check(math.isfinite(lo) and math.isfinite(hi) and lo <= hi + 1e-12, f"invalid CI bounds {k} in {label}")
+    for m in ("xl", "xxl"):
+        if f"{m}_paired_95" in rec:
+            for a, b in zip(rec[f"{m}_paired_95"], rec[f"{m}_raw_paired_95"]):
+                close(a, b, f"{label} legacy {m}_paired_95 vs raw")
+    if RECOMPUTE_BOOTSTRAP and rows_a is not None and rows_b is not None:
+        import numpy as np
+        ma = {r["talk_id"]: r for r in rows_a}
+        mb = {r["talk_id"]: r for r in rows_b}
+        check(set(ma) == set(mb), f"{label} talk_id set mismatch")
+        ids = sorted(ma)
+        draws = np.random.default_rng(20261229).integers(len(ids), size=(10000, len(ids)))
+        specs = [
+            ("xl_raw_paired_95", "xl_sum", "comet_n"),
+            ("xl_empty_zero_paired_95", "xl_zero_sum", "comet_n"),
+            ("xl_nonbody_zero_ref_weighted_paired_95", "xl_nb0_rw_num", "ref_chars_total"),
+            ("xxl_raw_paired_95", "xxl_sum", "comet_n"),
+            ("xxl_empty_zero_paired_95", "xxl_zero_sum", "comet_n"),
+            ("xxl_nonbody_zero_ref_weighted_paired_95", "xxl_nb0_rw_num", "ref_chars_total"),
+            ("laal_ms_paired_95", "laal_sum", "latency_n"),
+        ]
+        for ci_key, num_col, den_col in specs:
+            na = np.array([float(ma[i][num_col]) for i in ids])
+            da = np.array([float(ma[i][den_col]) for i in ids])
+            nb = np.array([float(mb[i][num_col]) for i in ids])
+            db = np.array([float(mb[i][den_col]) for i in ids])
+            diff = na[draws].sum(1) / da[draws].sum(1) - nb[draws].sum(1) / db[draws].sum(1)
+            exp = np.quantile(diff, [0.025, 0.975]).tolist()
+            for a, b in zip(rec[ci_key], exp):
+                close(a, b, f"{label} {ci_key}", tol=1e-6)
+
+
 def verify_fulltalk() -> int:
     summary_rows = read_csv("fulltalk_summary.csv")
     per_talk_rows = read_csv("fulltalk_per_talk.csv")
@@ -93,30 +142,34 @@ def verify_fulltalk() -> int:
         close(sum(float(r["xl_nb0_rw_num"]) for r in rows) / rc, s["xl_nonbody_zero_ref_weighted"], f"{key} xl_nb0_rw")
         close(sum(float(r["xxl_nb0_rw_num"]) for r in rows) / rc, s["xxl_nonbody_zero_ref_weighted"], f"{key} xxl_nb0_rw")
 
-    # Verify fulltalk_comparisons.json deltas against fulltalk_summary.csv
-    comps = read_json("fulltalk_comparisons.json")["co_fulltalk_20261231_r1"]
+    # Verify fulltalk_comparisons.json deltas & independent CIs against fulltalk_summary.csv / fulltalk_per_talk.csv
+    ft_comp_all = read_json("fulltalk_comparisons.json")
+    comps = ft_comp_all["co_fulltalk_20261231_r1"]
     check(len(comps) == 12, f"co_fulltalk comparison pairs={len(comps)}")
-    for pair_key, by_split in comps.items():
-        new_arm, base_arm = pair_key.split(" - ")
-        for split, metrics in by_split.items():
-            a = summary_idx[(new_arm, split)]
-            b = summary_idx[(base_arm, split)]
-            for k in (
-                "bleu",
-                "chrf",
-                "xl",
-                "xxl",
-                "xl_empty_zero",
-                "xxl_empty_zero",
-                "xl_nonbody_zero",
-                "xxl_nonbody_zero",
-                "xl_nonbody_zero_ref_weighted",
-                "xxl_nonbody_zero_ref_weighted",
-                "laal_ms",
-                "max_gap_ms",
-                "old",
-            ):
-                close(float(a[k]) - float(b[k]), metrics[k], f"comp {pair_key} {split} {k}")
+    for group_name, group_pairs in ft_comp_all.items():
+        for pair_key, by_split in group_pairs.items():
+            new_arm, base_arm = pair_key.split(" - ")
+            for split, metrics in by_split.items():
+                if group_name == "co_fulltalk_20261231_r1":
+                    a = summary_idx[(new_arm, split)]
+                    b = summary_idx[(base_arm, split)]
+                    for k in (
+                        "bleu",
+                        "chrf",
+                        "xl",
+                        "xxl",
+                        "xl_empty_zero",
+                        "xxl_empty_zero",
+                        "xl_nonbody_zero",
+                        "xxl_nonbody_zero",
+                        "xl_nonbody_zero_ref_weighted",
+                        "xxl_nonbody_zero_ref_weighted",
+                        "laal_ms",
+                        "max_gap_ms",
+                        "old",
+                    ):
+                        close(float(a[k]) - float(b[k]), metrics[k], f"comp {pair_key} {split} {k}")
+                _check_ci_record(metrics, f"fulltalk/{group_name}/{pair_key}/{split}", by_key[(new_arm, split)], by_key[(base_arm, split)])
     return len(per_talk_rows)
 
 
@@ -144,6 +197,19 @@ def verify_dev_2x2() -> int:
         close(sum(float(r["xl_zero_sum"]) for r in rows) / cn, s["xl_empty_zero"], f"dev_2x2 {arm} xl0")
         close(sum(float(r["xxl_zero_sum"]) for r in rows) / cn, s["xxl_empty_zero"], f"dev_2x2 {arm} xxl0")
         close(sum(float(r["xxl_nb0_rw_num"]) for r in rows) / rc, s["xxl_nonbody_zero_ref_weighted"], f"dev_2x2 {arm} xxl_nb0_rw")
+
+    ft_acl: dict[str, list[dict[str, str]]] = defaultdict(list)
+    for r in read_csv("fulltalk_per_talk.csv"):
+        if r["split"] == "acl60_dev":
+            ft_acl[r["arm"]].append(r)
+    d2_comp = read_json("dev_2x2_comparisons.json")
+    for group_name, group_pairs in d2_comp.items():
+        for pair_key, by_split in group_pairs.items():
+            new_arm, base_arm = pair_key.split(" - ")
+            ra = by_arm[new_arm] if new_arm in by_arm else ft_acl[new_arm]
+            rb = by_arm[base_arm] if base_arm in by_arm else ft_acl[base_arm]
+            for split, rec in by_split.items():
+                _check_ci_record(rec, f"dev_2x2/{group_name}/{pair_key}/{split}", ra, rb)
     return len(per_talk_rows)
 
 
@@ -293,6 +359,27 @@ def verify_body_recovery() -> tuple[int, int]:
             exp["xxl_nonbody_zero_ref_weighted"],
             f"br clip {csv_arm} xxl_nb0_rw",
         )
+
+    # Verify acl60_dev_paired independent CIs
+    br_acl: dict[str, list[dict[str, str]]] = defaultdict(list)
+    for r in talks:
+        if r["split"] == "acl60_dev":
+            br_acl[r["arm"]].append(r)
+    for r in read_csv("dev_2x2_per_talk.csv"):
+        if r["arm"] == "dev_co500":
+            br_acl["dev_co500"].append(r)
+    for r in read_csv("fulltalk_per_talk.csv"):
+        if r["split"] == "acl60_dev" and r["arm"] == "a18_open_500_c2":
+            br_acl["a18_open_500_c2"].append(r)
+    for pair_key, rec in br["acl60_dev_paired"].items():
+        new_arm, base_arm = pair_key.split(" - ")
+        _check_ci_record(rec, f"br_acl60_dev/{pair_key}", br_acl[new_arm], br_acl[base_arm])
+
+    # Verify arms_manifest provenance notes
+    am = read_json("arms_manifest.json")["runs"]
+    check(am["en_zh_k6_zero_20261230_r1"].get("completion_mode") == "staged_receipts_no_top_level_complete_json", "k6_zero completion_mode")
+    check(len(am["en_zh_k6_zero_20261230_r1"].get("stage_receipts", [])) == 3, "k6_zero stage_receipts")
+    check("archive_note" in am["en_zh_fulltalk_addendum_20261230_r1_dev"], "addendum_dev archive_note")
     return len(talks), len(clips)
 
 
@@ -313,7 +400,24 @@ def verify_sha256_and_sanitization() -> int:
     return checked
 
 
+RECOMPUTE_BOOTSTRAP = False
+
+
 def main() -> None:
+    import argparse
+    global RECOMPUTE_BOOTSTRAP
+    parser = argparse.ArgumentParser()
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--arithmetic", action="store_true")
+    mode.add_argument("--bootstrap", action="store_true")
+    RECOMPUTE_BOOTSTRAP = parser.parse_args().bootstrap
+    if RECOMPUTE_BOOTSTRAP:
+        import numpy
+        verify_fulltalk()
+        verify_dev_2x2()
+        verify_body_recovery()
+        print(f"PASS NumPy {numpy.__version__}: independent 10,000-draw paired cluster intervals")
+        return
     n_ft = verify_fulltalk()
     n_d2 = verify_dev_2x2()
     n_kt, n_kc, n_cal = verify_k6_and_calibration()
@@ -321,7 +425,7 @@ def main() -> None:
     n_bt, n_bc = verify_body_recovery()
     n_sha = verify_sha256_and_sanitization()
     print(
-        f"PASS: VC results 2026-12-31 verified "
+        f"PASS Python standard library: arithmetic, identities and artifact hashes "
         f"({n_ft} fulltalk talks, {n_d2} dev-2x2 talks, {n_kt}+{n_kc} K6 rows, "
         f"{n_cal} calibration rows, {n_eos} EOS-R2 streams, {n_bt}+{n_bc} BodyRecovery rows, "
         f"{n_sha} SHA-256 receipts)"

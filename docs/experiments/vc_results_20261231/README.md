@@ -27,10 +27,15 @@ python3 scripts/verify_public_results.py
 | 7 | `en_zh_dev_body_recovery_20261231_r1` | 开发集专属 `BodyRecovery(24, 0.50, 0.05, 0.50)` 验证（`acl60_dev` 5 场 + `mustc_dev` 3 场 + `clip` 40 片，严格未碰测试集） | `body_recovery_summary.json`, `body_recovery_per_talk.csv`, `body_recovery_per_clip.csv` |
 
 其他支持文件：
-- `arms_manifest.json`：全部评测检查点的脱敏配置、权重 SHA-256 绑定（`whisper`, `speech_adapter`, `merged_qwen`, `new_lora`, `sha`）与 7 组 `complete.json` 完结回执。
+- `arms_manifest.json`：全部评测检查点的脱敏配置、权重 SHA-256 绑定（`whisper`, `speech_adapter`, `merged_qwen`, `new_lora`, `sha`）与 7 组完结回执（其中 `en_zh_k6_zero_20261230_r1` 无顶层 `complete.json`，按分阶段产物 `gradebudget/final.json`、`gradeortho/final.json` 与 `calibration.json` 验讫；`en_zh_fulltalk_addendum_20261230_r1_dev` 实际完结于 `2026-12-30T11:21:16+08:00`，早于父提交 `43d5b2c` 的 `14:07:38+08:00`，因父提交尚未归档而一并收录于本包）。
 - `raw_artifacts_sha256.json`：远端原始不可变 `runs/*` 产物文件（`summary.csv`, `comparisons.json`, `complete.json`, `final.json`, `calibration.json`, `pipeline.sha256`, `infer.sha256`, `xl.sha256`, `xxl.sha256`, `aligned.jsonl.manifest.json` 等）的 SHA-256 摘要清单。
 - `published_sha256.json`：本目录所有已发布数据文件与脚本文档的 SHA-256 清单（由 `check_vc_results.py` 全量校验）。
 - `repro_scripts/`：5 个脱敏后的参考运行/汇总脚本（`co_fulltalk_worker_shard.py`, `co_fulltalk_compare.py`, `body_recovery_worker.py`, `body_recovery_eval.py`, `eos_r2_repair.py`）。
+
+### 证据来源分层边界
+
+1. **公开仓库可完全离线复核的证据**：本目录全部 CSV/JSON 汇总、逐场/逐片明细、独立配对 Bootstrap 95% 区间（`raw`、`empty_zero (Z)`、`nonbody_zero_ref_weighted (W)`、`laal_ms`，固定 `np.random.default_rng(20261229)` 按场/片聚类 `10,000` 次重抽）及 `published_sha256.json` 均可通过纯 Python 3 标准库校验器 `check_vc_results.py`（有 `numpy` 时同步重算全部 Bootstrap 区间）离线复核。
+2. **集群侧上游原始产物证据**：7 组 `runs/*` 原始逐句译文全文、逐组打分原始对象、音频与逐 rank 日志仅在集群侧保存，其不可变摘要登记于 `raw_artifacts_sha256.json`；本公开快照不包含这些大体积原始文件。
 
 ---
 
@@ -48,13 +53,13 @@ python3 scripts/verify_public_results.py
 
 | 数据集 | 策略臂 | BLEU | 空轮 / 总轮 | `hyp_null` / 组 | `LAAL` (ms) | `max_gap` (s) | `XXL0` | `XXL_nb0_rw` |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| `acl60_dev` (5) | `a18_co_250_c2` | 47.19 | 718 / 3588 | 0 / 394 | 1266.2 | 6.72 | 77.23 | 72.29 |
-|  | `a18_co_500_c2` | 47.48 | 982 / 3588 | 3 / 398 | 1387.1 | 52.80 | 78.57 | 72.78 |
-|  | `a18_open_500_c2` | 45.22 | 1185 / 3588 | 5 / 386 | 1565.4 | 21.12 | 78.16 | 72.47 |
+| `acl60_dev` (5) | `a18_co_250_c2` | 47.19 | 718 / 3588 | 0 / 394 | 1266.2 | 6.72 | 77.23 | 72.285 |
+|  | `a18_co_500_c2` | 47.48 | 982 / 3588 | 3 / 398 | 1387.1 | 52.80 | 78.57 | 72.776 |
+|  | `a18_open_500_c2` | 45.22 | 1185 / 3588 | 5 / 386 | 1565.4 | 21.12 | 78.16 | 72.468 |
 |  | `a18_closed_500_c2` | 21.95 | 2132 / 3588 | 138 / 377 | 3971.4 | 404.16 | 46.56 | 43.21 |
-|  | `a0_open_500_c2` | 45.44 | 1081 / 3588 | 4 / 396 | 1433.5 | 21.12 | 77.20 | 71.77 |
-|  | `original_c2` | 46.41 | 853 / 3588 | 4 / 404 | 1326.4 | 24.96 | 77.47 | 72.20 |
-|  | `original_r0` | 45.31 | 990 / 3588 | 3 / 395 | 1477.4 | 35.52 | 76.85 | 71.02 |
+|  | `a0_open_500_c2` | 45.44 | 1081 / 3588 | 4 / 396 | 1433.5 | 21.12 | 77.20 | 71.774 |
+|  | `original_c2` | 46.41 | 853 / 3588 | 4 / 404 | 1326.4 | 24.96 | 77.47 | 72.203 |
+|  | `original_r0` | 45.31 | 990 / 3588 | 3 / 395 | 1477.4 | 35.52 | 76.85 | 71.022 |
 | `acl60_test` (5) | `a18_co_250_c2` | 46.81 | 746 / 3553 | 0 / 369 | 1210.4 | 11.52 | 77.04 | 71.11 |
 |  | `a18_co_500_c2` | 47.79 | 962 / 3553 | 0 / 363 | 1381.4 | 57.60 | 78.22 | 72.15 |
 |  | `a18_open_500_c2` | 46.94 | 1188 / 3553 | 0 / 363 | 1552.8 | 14.40 | 79.70 | 73.54 |
@@ -76,10 +81,15 @@ python3 scripts/verify_public_results.py
 
 - **`mustc_dev`（3 场，4,509 轮）**：`co500_base` 在 `ted_767` 上出现 `630.68 s`（`657` 连续空轮）锁死，`co500_br24` 通过 `96` 次改选将其压至 `23.04 s`（`23` 连续空轮），3 场总产出正文由 `12,985` 字增至 `16,149` 字；`oo500` 最长停笔由 `73.92 s` 压至 `29.76 s`。
 - **`clip`（40 片）**：`co500` 全空片 `1 → 0`，`XXL0 80.37 → 81.09`，`XXL_nb0_rw 76.26 → 76.41`；`oo500` 全空片 `2 → 0`，`XXL0 79.99 → 81.88`，`XXL_nb0_rw 79.04 → 78.52`。
-- **`acl60_dev`（5 场）**：`co500_br24` 将 `max_gap` 由 `52.80 s` 压至 `16.32 s`、`hyp_null 3 → 0`、`XXL_nb0_rw` 持平（`72.78 → 72.77`），但 `active_frames=24`（`0.48 s`）门槛过低触发了 `199` 次提前吐字，导致未加权 `XXL0` 下降 `1.01` 分（`78.57 → 77.56`，95% CI `[-1.87, -0.95]`）。该开关保持**默认关闭**，未进入测试集。
+- **`acl60_dev`（5 场）**：`co500_br24` 将 `max_gap` 由 `52.80 s` 压至 `16.32 s`、`hyp_null 3 → 0`、`LAAL -50.7 ms`（95% CI `[-93.8, +6.5] ms`）、`W (XXL_nb0_rw)` 点估计几乎持平（`72.78 → 72.77`，`ΔW -0.01`，95% CI `[-1.24, +1.34]`，区间跨零不等于无损认证），但 `active_frames=24`（`0.48 s`）门槛过低触发了 `199` 次提前吐字，导致 `raw XXL` 下降 `1.38` 分（95% CI `[-1.87, -0.95]`）、未加权 `Z (XXL0)` 下降 `1.01` 分（`78.57 → 77.56`，95% CI `[-1.64, -0.38]`）。该开关保持**默认关闭**，未进入测试集。
 
 ### 3. K6 预算/正交/校准与 EOS R2 核心结论
 
-- **K6 预算曲线与正交消融（`k6_budget_summary.json` / `k6_ortho_summary.json`）**：`R=18` 恰撞 `A18` 前缀抑制区出现凹陷；同等 `7,265` 帧预算下随机打乱 `clip/shuffle`（`XXL0 78.86`）优于 K6 `full`（`77.67`）；`replay` 与 `hold` 证明退化来自大面积增尾（`1,627` 次）而非截断。K6 覆盖策略继续冻结为只读诊断器。
+- **K6 预算曲线与正交消融（`k6_budget_summary.json` / `k6_ortho_summary.json`）**：`R=18` 在已测预算点中出现局部下降；同等 `7,265` 帧预算下随机打乱 `clip/shuffle`（`XXL0 78.86`）优于 K6 `full`（`77.67`）；`replay` 与 `hold` 的对照支持优先检查增尾（`1,627` 次），不能把差值归因于单一机制。K6 覆盖策略继续冻结为只读诊断器。
 - **Vecalign 校准（`calibration_summary.json`）**：动态重跑 Vecalign 会使 `punct_only` 相对 `clean` 虚高 `+10.11` XXL、`omit25` 虚高 `+0.23`、`omit50` 仅降 `-0.29`（固定分组实为 `-59.24 / -23.99 / -38.36`）。多臂精细对比除主口径 `XXL_nb0_rw` 外仍需固定锚点分组复核。
 - **EOS R2 数值核验（`eos_r2_complete.json`）**：全量 48 条流 `9,114` 次前向核验中，旧串行 CPU 求和超 `1e-4` 共 `887` 次，双侧稳定 FP32 最大差 `7.75e-7`，跨 `0.5` 阈值 `0` 次；末轮 `review` 提示救回 `0/48` 且在 `38/48` 流更短；`extend_ninth` 在 `acl60_dev` 令后续 12 轮正文由 `238` 降至 `182` 字，均已证伪不启用。
+
+
+### 分项离线验证
+
+在本目录运行 `python3 -S check_vc_results.py --arithmetic`，使用 Python 标准库核对汇总算术、恒等式、区间结构及公开文件哈希。另运行 `python3 check_vc_results.py --bootstrap`，需要 NumPy，以相同场次抽样分别复算 raw、Z、W 与 LAAL 的 10,000 次配对区间。两个命令分别报告验证范围。

@@ -107,6 +107,7 @@
       }
     },
     "en_zh_fulltalk_addendum_20261230_r1_dev": {
+      "archive_note": "Completed at 2026-12-30T11:21:16+08:00 (earlier on 2026-12-30 than parent commit 43d5b2c at 14:07:38+08:00); archived in vc_results_20261231 because it had not yet been committed in 43d5b2c.",
       "arms": {
         "dev_cc250": {
           "adaptive": true,
@@ -246,7 +247,14 @@
           "opened": true,
           "sha": "1a03aa93cb0293a1323dd23f84e4bf41be78b2b5e7101146fe4d9ca67e390a75"
         }
-      }
+      },
+      "complete": null,
+      "completion_mode": "staged_receipts_no_top_level_complete_json",
+      "stage_receipts": [
+        "gradebudget/final.json",
+        "gradeortho/final.json",
+        "calibration.json"
+      ]
     }
   }
 }

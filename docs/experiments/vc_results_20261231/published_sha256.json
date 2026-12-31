@@ -4,12 +4,12 @@
     "sha256": "47e47af7b5c554dbece7b15a459b9d13a249a58da4c35a32d778f4cc0302d25b"
   },
   "README.md": {
-    "bytes": 9153,
-    "sha256": "89b7606f5d25f8559593619c050ddaff43171ed5fce0d0460c19e212ad5406b5"
+    "bytes": 10875,
+    "sha256": "8cecc5270af50077bf2bbdd1cbbc8fd7f552d93039c80de3f0dab7b0d2950734"
   },
   "arms_manifest.json": {
-    "bytes": 11244,
-    "sha256": "cef8b7a4f674cbfdcfe6842f9d94864d326364306d49d32192e396d51099489c"
+    "bytes": 11684,
+    "sha256": "8880eaa6ac595086b288cf8a19c24eac533f990a98baf7f9b9cd6ed3f442b97c"
   },
   "body_recovery_per_clip.csv": {
     "bytes": 23422,
@@ -20,8 +20,8 @@
     "sha256": "8041a4e21c492b860d335fffff8b0a606ada97251eb16e0d37a0cc3a23acc41d"
   },
   "body_recovery_summary.json": {
-    "bytes": 9916,
-    "sha256": "71606e0b563df7697103242d0bfe00e3f635a27b1381a2d7323cdb7ad5b8c7bd"
+    "bytes": 11669,
+    "sha256": "4c27ed53be17a2c4abad6aed262bf5da9237e372c275b724c9b88ec99b8873e6"
   },
   "calibration_per_clip.csv": {
     "bytes": 54236,
@@ -32,12 +32,12 @@
     "sha256": "cd9457f6b058dfb6df7fa4e438e5cf377351de9e24aca45af73315d6a616b267"
   },
   "check_vc_results.py": {
-    "bytes": 17451,
-    "sha256": "9fb3aea971fb464be90431a223a291e9fcfc2d9104c9e089c2922819cf6f4ca8"
+    "bytes": 22856,
+    "sha256": "adbd84885ce8692985c512ddd5e4761c66eed6fce0516d8ecf76d6b27f46a42f"
   },
   "dev_2x2_comparisons.json": {
-    "bytes": 10677,
-    "sha256": "09716d796d8a7b39d8fcb3393139e58628be7a9811301bdf14a11121a20742fe"
+    "bytes": 22151,
+    "sha256": "2cf8bffafbcaeefb4c08a640c57a6f78be8bfb46c571e20798a745b7d19465a4"
   },
   "dev_2x2_per_talk.csv": {
     "bytes": 22548,
@@ -64,8 +64,8 @@
     "sha256": "3ef3ac6845e9dc35d5e1e1608d953bc2d3c9bfe7492a3f76a0dd87ceeb20b88f"
   },
   "fulltalk_comparisons.json": {
-    "bytes": 44837,
-    "sha256": "12dc3dfad0b225676cf0ea6cf703b61e7695bf7b26ece65c7b238fa26faef9ea"
+    "bytes": 86107,
+    "sha256": "bebba2a51be7a2b93712c1d883b4072d6401035defc5d0ea9dd2703f44a9bb61"
   },
   "fulltalk_per_talk.csv": {
     "bytes": 183141,
@@ -96,16 +96,16 @@
     "sha256": "d0fa3cf5ad4f78dae198ed4a6d0947ece2ac16dcaf47b87c1cb361f64fdeb107"
   },
   "repro_scripts/body_recovery_eval.py": {
-    "bytes": 14888,
-    "sha256": "ad08368f0d153a981758689e496e0edb4cd77318dedf99c7a690a0b16a9ebbc3"
+    "bytes": 16472,
+    "sha256": "f1f947df05b8053115c06495d75418796e8dc2e333f81316c2eb6b1eb2fa649c"
   },
   "repro_scripts/body_recovery_worker.py": {
     "bytes": 5805,
     "sha256": "ab6bf58fb25cd3451fad65eb7262878c5e8127bbc87864266e541e8a5b470bbe"
   },
   "repro_scripts/co_fulltalk_compare.py": {
-    "bytes": 4282,
-    "sha256": "7efa6da8d9ca8e383bc11f386abcea72eaaa04be2e0018562b7bbd4f245a2d97"
+    "bytes": 5395,
+    "sha256": "d18329b07eb8bb5616a53fbfc98e5c214e643776bc72880031f782c402926438"
   },
   "repro_scripts/co_fulltalk_worker_shard.py": {
     "bytes": 3086,

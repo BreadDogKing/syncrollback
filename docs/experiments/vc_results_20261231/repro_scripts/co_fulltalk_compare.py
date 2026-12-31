@@ -54,12 +54,27 @@ def comparison(new,old,split):
     assert set(u)==set(v)
     ids=sorted(u)
     draws=np.random.default_rng(20261229).integers(len(ids),size=(10000,len(ids)))
+    def ratio_ci(u_num,u_den,v_num,v_den):
+        diff=u_num[draws].sum(1)/u_den[draws].sum(1)-v_num[draws].sum(1)/v_den[draws].sum(1)
+        return np.quantile(diff,[.025,.975]).tolist()
     for model in ('xl','xxl'):
-        def boots(vals):
-            sums=np.array([sum(vals[k][model]) for k in ids])
-            counts=np.array([len(vals[k][model]) for k in ids])
-            return sums[draws].sum(1)/counts[draws].sum(1)
-        out[model+'_paired_95']=np.quantile(boots(u)-boots(v),[.025,.975]).tolist()
+        u_raw=np.array([sum(u[k][model]) for k in ids]);u_cnt=np.array([len(u[k][model]) for k in ids])
+        v_raw=np.array([sum(v[k][model]) for k in ids]);v_cnt=np.array([len(v[k][model]) for k in ids])
+        raw_ci=ratio_ci(u_raw,u_cnt,v_raw,v_cnt)
+        out[model+'_paired_95']=raw_ci
+        out[model+'_raw_paired_95']=raw_ci
+        if f'{model}_zero_sum' in u[ids[0]]:
+            out[model+'_empty_zero_paired_95']=ratio_ci(
+                np.array([u[k][f'{model}_zero_sum'] for k in ids]),u_cnt,
+                np.array([v[k][f'{model}_zero_sum'] for k in ids]),v_cnt)
+        if f'{model}_nb0_rw_num' in u[ids[0]]:
+            out[model+'_nonbody_zero_ref_weighted_paired_95']=ratio_ci(
+                np.array([u[k][f'{model}_nb0_rw_num'] for k in ids]),np.array([u[k]['ref_chars_total'] for k in ids]),
+                np.array([v[k][f'{model}_nb0_rw_num'] for k in ids]),np.array([v[k]['ref_chars_total'] for k in ids]))
+    if 'laal_sum' in u[ids[0]]:
+        out['laal_ms_paired_95']=ratio_ci(
+            np.array([u[k]['laal_sum'] for k in ids]),np.array([u[k]['latency_n'] for k in ids]),
+            np.array([v[k]['laal_sum'] for k in ids]),np.array([v[k]['latency_n'] for k in ids]))
     return out
 
 def collect():

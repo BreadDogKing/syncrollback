@@ -175,19 +175,39 @@ def summarize_all():
         ids=sorted(bbt)
         draws=np.random.default_rng(20261229).integers(len(ids),size=(10000,len(ids)))
         ci={}
+        def ratio_ci(u_num,u_den,v_num,v_den):
+            diff=u_num[draws].sum(1)/u_den[draws].sum(1)-v_num[draws].sum(1)/v_den[draws].sum(1)
+            return np.quantile(diff,[.025,.975]).tolist()
         for m in ('xl','xxl'):
-            def boots(vals):
-                s=np.array([sum(vals[k][m]) for k in ids]);c=np.array([len(vals[k][m]) for k in ids])
-                return s[draws].sum(1)/c[draws].sum(1)
-            ci[m+'_paired_95']=np.quantile(boots(by_talk[arm])-boots(bbt),[.025,.975]).tolist()
+            u_raw=np.array([sum(by_talk[arm][k][m]) for k in ids]);u_cnt=np.array([len(by_talk[arm][k][m]) for k in ids])
+            v_raw=np.array([sum(bbt[k][m]) for k in ids]);v_cnt=np.array([len(bbt[k][m]) for k in ids])
+            raw_ci=ratio_ci(u_raw,u_cnt,v_raw,v_cnt)
+            ci[m+'_paired_95']=raw_ci
+            ci[m+'_raw_paired_95']=raw_ci
+            if f'{m}_zero_sum' in by_talk[arm][ids[0]]:
+                ci[m+'_empty_zero_paired_95']=ratio_ci(
+                    np.array([by_talk[arm][k][f'{m}_zero_sum'] for k in ids]),u_cnt,
+                    np.array([bbt[k][f'{m}_zero_sum'] for k in ids]),v_cnt)
+            if f'{m}_nb0_rw_num' in by_talk[arm][ids[0]]:
+                ci[m+'_nonbody_zero_ref_weighted_paired_95']=ratio_ci(
+                    np.array([by_talk[arm][k][f'{m}_nb0_rw_num'] for k in ids]),np.array([by_talk[arm][k]['ref_chars_total'] for k in ids]),
+                    np.array([bbt[k][f'{m}_nb0_rw_num'] for k in ids]),np.array([bbt[k]['ref_chars_total'] for k in ids]))
+        if 'laal_sum' in by_talk[arm][ids[0]]:
+            ci['laal_ms_paired_95']=ratio_ci(
+                np.array([by_talk[arm][k]['laal_sum'] for k in ids]),np.array([by_talk[arm][k]['latency_n'] for k in ids]),
+                np.array([bbt[k]['laal_sum'] for k in ids]),np.array([bbt[k]['latency_n'] for k in ids]))
         paired[f'{arm} - {base_arm}']=dict(
             d_bleu=acl_out[arm]['bleu']-bm['bleu'],
             d_laal_ms=acl_out[arm]['laal_ms']-bm['laal_ms'],
             d_max_gap_ms=acl_out[arm]['max_gap_ms']-bm['max_gap_ms'],
             d_empty_turns=acl_out[arm]['empty_turns']-bm['empty_turns'],
             d_hyp_null=acl_out[arm]['hyp_null']-bm['types'].get('hyp-null',0),
+            d_xl_raw=acl_out[arm]['xl']-bm['xl'],
+            d_xxl_raw=acl_out[arm]['xxl']-bm['xxl'],
             d_xl0=acl_out[arm]['xl_empty_zero']-bm['xl_empty_zero'],
             d_xxl0=acl_out[arm]['xxl_empty_zero']-bm['xxl_empty_zero'],
+            d_xl_nb0_rw=acl_out[arm]['xl_nonbody_zero_ref_weighted']-bm['xl_nonbody_zero_ref_weighted'],
+            d_xxl_nb0_rw=acl_out[arm]['xxl_nonbody_zero_ref_weighted']-bm['xxl_nonbody_zero_ref_weighted'],
             **ci,
         )
 
