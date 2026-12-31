@@ -1,0 +1,66 @@
+{
+  "br96": {
+    "veto": "fail",
+    "method": "nonblind source and reference comparison of selected recovery, neighboring and matched ordinary windows, with local ASR support on nine windows across candidates",
+    "sample_windows": 14,
+    "checked_splits": [
+      "acl60_dev",
+      "mustc_dev"
+    ],
+    "bulk_screen": {
+      "acl60_dev_eligible_windows": 53,
+      "overrides": 145,
+      "uncovered_ref_clock": 4,
+      "exact_zero_pcm": 0,
+      "mustc_dev_eligible_windows": 90
+    },
+    "reviewed_types": {
+      "matched_normal": 4,
+      "partial_supported": 1,
+      "incomplete_negation": 1,
+      "supported_fragment": 1,
+      "supported_number": 2,
+      "supported_polarity": 1,
+      "unlabeled_source_has_speech": 2,
+      "entity_error": 1,
+      "uncertain_entity": 1
+    },
+    "findings": [
+      "source entity replaced by another entity in a newly emitted hypothesis",
+      "no inspected reference-gap override was proven to originate in pure source silence",
+      "targeted adjudication; other cases remain unadjudicated"
+    ]
+  },
+  "br144": {
+    "veto": "fail",
+    "method": "nonblind source and reference comparison of selected recovery, neighboring and matched ordinary windows, with local ASR support on nine windows across candidates",
+    "sample_windows": 14,
+    "checked_splits": [
+      "acl60_dev",
+      "mustc_dev"
+    ],
+    "bulk_screen": {
+      "acl60_dev_eligible_windows": 28,
+      "overrides": 60,
+      "uncovered_ref_clock": 1,
+      "exact_zero_pcm": 0,
+      "mustc_dev_eligible_windows": 45
+    },
+    "reviewed_types": {
+      "matched_normal": 4,
+      "partial_supported": 1,
+      "supported_fragment": 2,
+      "numeric_error": 1,
+      "supported_entity": 1,
+      "entity_error": 1,
+      "supported_number": 2,
+      "supported_polarity": 1,
+      "unlabeled_source_uncertain": 1
+    },
+    "findings": [
+      "a spoken numeric range became a different single number; a separate acronym was also changed",
+      "no inspected reference-gap override was proven to originate in pure source silence",
+      "targeted adjudication; other cases remain unadjudicated"
+    ]
+  }
+}
