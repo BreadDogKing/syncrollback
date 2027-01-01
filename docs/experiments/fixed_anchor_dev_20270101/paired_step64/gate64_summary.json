@@ -1,0 +1,113 @@
+{
+  "data_scope": "21 frozen monitoring recordings; 18 with admitted semantic anchors",
+  "metrics": {
+    "early": "early commitment",
+    "wrong": "inaccurate or incomplete target proposition",
+    "final_only": "only complete at final turn",
+    "stall": "no body at the first two supported cuts",
+    "empty": "entire output empty",
+    "capped": "output hit generation cap"
+  },
+  "visits_per_arm": 2048,
+  "optimizer_step": 64,
+  "planned_steps": 500,
+  "step65_executed": false,
+  "baseline": {
+    "capped": 0,
+    "early": 11,
+    "empty": 0,
+    "final_only": 0,
+    "stall": 0,
+    "wrong": 6
+  },
+  "arms": {
+    "A18_closed": {
+      "offline_r2": {
+        "early": 2,
+        "wrong": 9,
+        "final_only": 1,
+        "stall": 1,
+        "empty": 0,
+        "capped": 0
+      },
+      "live_r3": {
+        "capped": 0,
+        "early": 2,
+        "empty": 0,
+        "final_only": 0,
+        "stall": 1,
+        "wrong": 10
+      }
+    },
+    "A_C2_closed": {
+      "offline_r2": {
+        "early": 2,
+        "wrong": 8,
+        "final_only": 0,
+        "stall": 2,
+        "empty": 0,
+        "capped": 0
+      },
+      "live_r3": {
+        "capped": 0,
+        "early": 2,
+        "empty": 0,
+        "final_only": 0,
+        "stall": 2,
+        "wrong": 8
+      }
+    }
+  },
+  "reused_rechecked": {
+    "A18_closed": {
+      "r2": [
+        9,
+        9
+      ],
+      "r3": [
+        16,
+        2
+      ]
+    },
+    "A_C2_closed": {
+      "r2": [
+        8,
+        10
+      ],
+      "r3": [
+        13,
+        5
+      ]
+    }
+  },
+  "r2_exit": "review timeout; offline audit found no stop condition",
+  "r3_decision": "STOP",
+  "r3_reasons": [
+    "A18_closed-base/wrong"
+  ],
+  "r3_decision_sha256": "5acab2756dad37fe4d96c2eac7b8aebdd579de2d4211d49a73cc640a63272175",
+  "timing_catchup_seconds": 3600,
+  "review_limit_seconds": 6900,
+  "train_schedule_match": true,
+  "tensor_hash_matches_r2_by_arm": {
+    "A18_closed": {
+      "merged_qwen": true,
+      "new_lora": false,
+      "speech_adapter": false,
+      "whisper": true
+    },
+    "A_C2_closed": {
+      "merged_qwen": true,
+      "new_lora": false,
+      "speech_adapter": false,
+      "whisper": true
+    }
+  },
+  "optimizer_resume_available": false,
+  "rank_exits": {
+    "A18_closed": 8,
+    "A_C2_closed": 8
+  },
+  "acl_new_pair_evaluation": false,
+  "provenance": "Nonblind text and archived ASR adjudication. Current NPU monitor traces; no fresh listening or independent human review."
+}
