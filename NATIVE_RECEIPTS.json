@@ -1,0 +1,63 @@
+{
+  "base": "5a2cc4e3857cd23233ee67b2ac7de62918726e69",
+  "status": "HOLD",
+  "old_packet_revoked": true,
+  "issued": {
+    "actual_returns": 0,
+    "approval": false,
+    "baseline": false,
+    "context": 21,
+    "custody_sha256": "d42ff3b4d80ff6225ecb48e3854f6cf1e64588d12f5b19b30b01a5f367dd0fd8",
+    "distinct_orders": 29,
+    "first_pcm_exact": [
+      21,
+      21
+    ],
+    "full": 21,
+    "issued": "2026-12-22T15:04:01.876687+00:00",
+    "launch": false,
+    "nonfinal_cuts": 165,
+    "packets": [
+      {
+        "bytes": 109586886,
+        "issue_commitment": "7a0fe179f0d6d734d2b971fdab02bd9a301844ff34a3eb9aca579ddb1356edc1",
+        "sha256": "c94f5e47eea49376456c770037aec29bb2198c3d3883893cc6c5360f91aa15fa"
+      },
+      {
+        "bytes": 109586886,
+        "issue_commitment": "fe063c961390a5d08f70ab28798ad2e78af3910efc719a7b6f79f22e67f654ec",
+        "sha256": "97a0110c1a5793bde7266f233a6fe04deaa82dfc8ce2ceecb7015041f32b659e"
+      }
+    ],
+    "phases": 29,
+    "source_sha256": "0867a7809e68ba4df3febd1a774acc1696d180cb3721ec53fcc05acae5606540"
+  },
+  "listener_kind": "fresh_isolated_multimodal_process",
+  "human_votes": 0,
+  "updates": 0,
+  "npu_jobs": 0,
+  "requirements": {
+    "valid_minimum": 18,
+    "cap_cases": 2
+  },
+  "cpu": {
+    "passed": 390,
+    "warnings": 1,
+    "platform": "Linux aarch64 CPU",
+    "log_sha256": "e085c0c83a68eb2a6761cc2bacd3fdc3c7d68213c4bba16bab1821edd768f4b7",
+    "simulated_native_tests": 9,
+    "simulated_gate_results": [
+      "18 approved",
+      "17 hold"
+    ],
+    "simulated_ledger_sha256": "49b952e860f9cb17dc84f2add3fc7028627e9c48a347a61d973dd2a0716b7e23",
+    "visits_per_arm": 16000
+  },
+  "runtime_plan": {
+    "wait_seconds": 7200,
+    "heartbeat_seconds": 15,
+    "stale_seconds": 600,
+    "hardware_verified": false
+  },
+  "prereg_sha256": "09b4530ab3e1073a80adb6983bf57cf0a9ebe64103d320d63244d5b6fbea9e14"
+}

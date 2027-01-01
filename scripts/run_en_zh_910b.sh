@@ -93,7 +93,7 @@ PY
     python3 stage01/calibrate_heads.py \
         --manifest-jsonl "$manifests/calib_en_zh.jsonl" --whisper-path "$whisper" \
         --qwen-path "$qwen" --simulsense-dir "$simulsense" --tgt-lang zh \
-        --output-json "$output/top8_heads_zh.json" --top-k 8 --max-samples 500 --device npu:0
+        --output-json "$output/top6_heads_zh.json" --top-k 6 --max-samples 500 --device npu:0
     test -s "$output/probe.pt"
-    test -s "$output/top8_heads_zh.json"
+    test -s "$output/top6_heads_zh.json"
 fi

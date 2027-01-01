@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Stage 02: Train 0.65M 3-Channel Probe (NPU 0) & Calibrate Top-8 Alignment Heads (En->Zh NPU 1, En->De NPU 2)
+# Stage 02: Train 0.65M 3-Channel Probe (NPU 0) & Calibrate Top-6 Alignment Heads (En->Zh NPU 1, En->De NPU 2)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -17,7 +17,7 @@ QWEN_PATH="${QWEN_PATH:-${MODEL_ROOT}/Qwen3-8B}"
 SIMULSENSE_ZH="${SIMULSENSE_ZH:-${MODEL_ROOT}/SimulSense/translation/en-zh}"
 SIMULSENSE_DE="${SIMULSENSE_DE:-${MODEL_ROOT}/SimulSense/translation/en-de}"
 
-echo "[02] Launching Stage 0a (3-channel probe) & Stage 0b (En->Zh + En->De Top-8 head calibration) in parallel..."
+echo "[02] Launching Stage 0a (3-channel probe) & Stage 0b (En->Zh + En->De Top-6 head calibration) in parallel..."
 
 python3 stage01/train_probe.py \
     --manifest-jsonl "${MANIFEST_ROOT}/probe_train.jsonl" \
@@ -35,8 +35,8 @@ python3 stage01/calibrate_heads.py \
     --qwen-path "${QWEN_PATH}" \
     --simulsense-dir "${SIMULSENSE_ZH}" \
     --tgt-lang zh \
-    --output-json "${CKPT_DIR}/top8_heads_zh.json" \
-    --top-k 8 \
+    --output-json "${CKPT_DIR}/top6_heads_zh.json" \
+    --top-k 6 \
     --max-samples 500 \
     --device 1 &
 PID_ZH=$!
@@ -47,8 +47,8 @@ python3 stage01/calibrate_heads.py \
     --qwen-path "${QWEN_PATH}" \
     --simulsense-dir "${SIMULSENSE_DE}" \
     --tgt-lang de \
-    --output-json "${CKPT_DIR}/top8_heads_de.json" \
-    --top-k 8 \
+    --output-json "${CKPT_DIR}/top6_heads_de.json" \
+    --top-k 6 \
     --max-samples 500 \
     --device 2 &
 PID_DE=$!

@@ -1,0 +1,632 @@
+{
+  "xl": {
+    "per_talk": {
+      "MuST-C dev 1": {
+        "atoms": 229,
+        "ref_chars": 7174,
+        "shared_atoms": 155,
+        "shared_ref_chars": 4570,
+        "arms": {
+          "co250": {
+            "raw_num": 16110.37887185812,
+            "z_num": 16110.37887185812,
+            "w_num": 466568.79809349775,
+            "shared_num": 318328.6087349057,
+            "nonbody_atoms": 0
+          },
+          "co500": {
+            "raw_num": 16912.49455884099,
+            "z_num": 11918.634233623743,
+            "w_num": 329960.8090914786,
+            "shared_num": 324342.5425089896,
+            "nonbody_atoms": 72
+          },
+          "original_c2": {
+            "raw_num": 16337.230822443962,
+            "z_num": 16162.156590819359,
+            "w_num": 469254.61868941784,
+            "shared_num": 324131.6974967718,
+            "nonbody_atoms": 3
+          }
+        },
+        "pairs": {
+          "co250-co500": {
+            "both_body": -8548.612817376852,
+            "left_only": 145156.60181939602,
+            "right_only": 0.0
+          },
+          "co250-original_c2": {
+            "both_body": -8709.274949133396,
+            "left_only": 6023.45435321331,
+            "right_only": 0.0
+          },
+          "co500-original_c2": {
+            "both_body": 210.8450122177601,
+            "left_only": 5618.266582489014,
+            "right_only": -145122.92119264603
+          }
+        }
+      },
+      "MuST-C dev 2": {
+        "atoms": 122,
+        "ref_chars": 5346,
+        "shared_atoms": 117,
+        "shared_ref_chars": 5095,
+        "arms": {
+          "co250": {
+            "raw_num": 8472.702531563118,
+            "z_num": 8356.49517630227,
+            "w_num": 312378.7257577758,
+            "shared_num": 301819.0812851768,
+            "nonbody_atoms": 2
+          },
+          "co500": {
+            "raw_num": 8717.827319353819,
+            "z_num": 8474.208986014128,
+            "w_num": 315666.8417416513,
+            "shared_num": 309810.9470836818,
+            "nonbody_atoms": 3
+          },
+          "original_c2": {
+            "raw_num": 8687.631817162037,
+            "z_num": 8687.631817162037,
+            "w_num": 325588.8198196888,
+            "shared_num": 308156.5973162651,
+            "nonbody_atoms": 0
+          }
+        },
+        "pairs": {
+          "co250-co500": {
+            "both_body": -7991.865798505023,
+            "left_only": 10559.64447259903,
+            "right_only": -5855.894657969475
+          },
+          "co250-original_c2": {
+            "both_body": -7595.297369780019,
+            "left_only": 0.0,
+            "right_only": -5614.79669213295
+          },
+          "co500-original_c2": {
+            "both_body": 1895.4477332532406,
+            "left_only": 0.0,
+            "right_only": -11817.425811290741
+          }
+        }
+      },
+      "MuST-C dev 3": {
+        "atoms": 170,
+        "ref_chars": 4914,
+        "shared_atoms": 149,
+        "shared_ref_chars": 4459,
+        "arms": {
+          "co250": {
+            "raw_num": 12684.873050451279,
+            "z_num": 12317.086845636368,
+            "w_num": 326924.5102584362,
+            "shared_num": 299585.6606721878,
+            "nonbody_atoms": 4
+          },
+          "co500": {
+            "raw_num": 12609.65087711811,
+            "z_num": 11189.52106833458,
+            "w_num": 309753.7345677614,
+            "shared_num": 302846.3043868542,
+            "nonbody_atoms": 17
+          },
+          "original_c2": {
+            "raw_num": 12810.07143855095,
+            "z_num": 11995.440500974655,
+            "w_num": 319175.98143815994,
+            "shared_num": 301726.5936970711,
+            "nonbody_atoms": 10
+          }
+        },
+        "pairs": {
+          "co250-co500": {
+            "both_body": -2027.2473633289337,
+            "left_only": 19198.023054003716,
+            "right_only": 0.0
+          },
+          "co250-original_c2": {
+            "both_body": -2383.208739757538,
+            "left_only": 10131.737560033798,
+            "right_only": 0.0
+          },
+          "co500-original_c2": {
+            "both_body": 1119.7106897830963,
+            "left_only": 6907.430180907249,
+            "right_only": -17449.387741088867
+          }
+        }
+      }
+    },
+    "summary": {
+      "co250": {
+        "W": 63.43191660604048,
+        "shared_W": 65.11847569330716,
+        "nonbody_rate": 0.011516314779270634
+      },
+      "co500": {
+        "W": 54.79989591607728,
+        "shared_W": 66.34096530582877,
+        "nonbody_rate": 0.1765834932821497
+      },
+      "original_c2": {
+        "W": 63.89924400294061,
+        "shared_W": 66.12962960281139,
+        "nonbody_rate": 0.02495201535508637
+      }
+    },
+    "contrasts": {
+      "co250-co500": {
+        "shared_delta": -1.2224896125216116,
+        "shared_ci": {
+          "ci": [
+            -1.5685703235534882,
+            -0.7312499920758839
+          ],
+          "valid": 10000
+        },
+        "full_delta": 8.632020689963204,
+        "full_ci": {
+          "ci": [
+            -0.615060977155905,
+            19.042094926403564
+          ],
+          "valid": 10000
+        },
+        "pairwise_coverage_contribution": {
+          "both_body": -1.065029596146083,
+          "left_only": 10.03293962062629,
+          "right_only": -0.33588933451700553
+        },
+        "shared_talk_delta": {
+          "MuST-C dev 1": -1.315959250346576,
+          "MuST-C dev 2": -1.5685703235534882,
+          "MuST-C dev 3": -0.7312499920758839
+        },
+        "shared_leave_one_out": {
+          "MuST-C dev 1": -1.1777799364843407,
+          "MuST-C dev 2": -1.0271987472311683,
+          "MuST-C dev 3": -1.4491256671069712
+        },
+        "shared_talk_delta_min": [
+          -1.5685703235534882,
+          "MuST-C dev 2"
+        ],
+        "shared_talk_delta_max": [
+          -0.7312499920758839,
+          "MuST-C dev 3"
+        ],
+        "shared_leave_one_out_min": [
+          -1.4491256671069712,
+          "MuST-C dev 3"
+        ],
+        "shared_leave_one_out_max": [
+          -1.0271987472311683,
+          "MuST-C dev 2"
+        ]
+      },
+      "co250-original_c2": {
+        "shared_delta": -1.0111539095042248,
+        "shared_ci": {
+          "ci": [
+            -1.2698224861851406,
+            -0.4801374803505876
+          ],
+          "valid": 10000
+        },
+        "full_delta": -0.46732739690012587,
+        "full_ci": {
+          "ci": [
+            -2.4710239547162307,
+            1.5768271917534107
+          ],
+          "valid": 10000
+        },
+        "pairwise_coverage_contribution": {
+          "both_body": -1.0719158574435559,
+          "left_only": 0.9266486126676098,
+          "right_only": -0.32206015212417977
+        },
+        "shared_talk_delta": {
+          "MuST-C dev 1": -1.2698224861851406,
+          "MuST-C dev 2": -1.2438696822548199,
+          "MuST-C dev 3": -0.4801374803505876
+        },
+        "shared_leave_one_out": {
+          "MuST-C dev 1": -0.8874240167439373,
+          "MuST-C dev 2": -0.879834066535537,
+          "MuST-C dev 3": -1.2561412098245628
+        },
+        "shared_talk_delta_min": [
+          -1.2698224861851406,
+          "MuST-C dev 1"
+        ],
+        "shared_talk_delta_max": [
+          -0.4801374803505876,
+          "MuST-C dev 3"
+        ],
+        "shared_leave_one_out_min": [
+          -1.2561412098245628,
+          "MuST-C dev 3"
+        ],
+        "shared_leave_one_out_max": [
+          -0.879834066535537,
+          "MuST-C dev 2"
+        ]
+      },
+      "co500-original_c2": {
+        "shared_delta": 0.21133570301738686,
+        "shared_ci": {
+          "ci": [
+            0.046136764161435466,
+            0.32470064129866844
+          ],
+          "valid": 10000
+        },
+        "full_delta": -9.099348086863328,
+        "full_ci": {
+          "ci": [
+            -19.41647750180363,
+            -1.8559629775603255
+          ],
+          "valid": 10000
+        },
+        "pairwise_coverage_contribution": {
+          "both_body": 0.18504092206344483,
+          "left_only": 0.7184637354248172,
+          "right_only": -10.00285274435159
+        },
+        "shared_talk_delta": {
+          "MuST-C dev 1": 0.046136764161435466,
+          "MuST-C dev 2": 0.32470064129866844,
+          "MuST-C dev 3": 0.2511125117252963
+        },
+        "shared_leave_one_out": {
+          "MuST-C dev 1": 0.2903559197404032,
+          "MuST-C dev 2": 0.14736468069563147,
+          "MuST-C dev 3": 0.19298445728240823
+        },
+        "shared_talk_delta_min": [
+          0.046136764161435466,
+          "MuST-C dev 1"
+        ],
+        "shared_talk_delta_max": [
+          0.32470064129866844,
+          "MuST-C dev 2"
+        ],
+        "shared_leave_one_out_min": [
+          0.14736468069563147,
+          "MuST-C dev 2"
+        ],
+        "shared_leave_one_out_max": [
+          0.2903559197404032,
+          "MuST-C dev 1"
+        ]
+      }
+    },
+    "coverage": {
+      "shared_ref_chars": 14124,
+      "total_ref_chars": 17434,
+      "ratio": 0.8101411035906849,
+      "shared_atoms": 421,
+      "total_atoms": 521
+    }
+  },
+  "xxl": {
+    "per_talk": {
+      "MuST-C dev 1": {
+        "atoms": 229,
+        "ref_chars": 7174,
+        "shared_atoms": 155,
+        "shared_ref_chars": 4570,
+        "arms": {
+          "co250": {
+            "raw_num": 15959.451751410961,
+            "z_num": 15959.451751410961,
+            "w_num": 483241.628472507,
+            "shared_num": 326367.32336878777,
+            "nonbody_atoms": 0
+          },
+          "co500": {
+            "raw_num": 15106.553664803505,
+            "z_num": 11886.615718901157,
+            "w_num": 340893.16310584545,
+            "shared_num": 336654.8608750105,
+            "nonbody_atoms": 72
+          },
+          "original_c2": {
+            "raw_num": 16269.819837808609,
+            "z_num": 16151.891922950745,
+            "w_num": 494925.62950253487,
+            "shared_num": 336641.14190638065,
+            "nonbody_atoms": 3
+          }
+        },
+        "pairs": {
+          "co250-co500": {
+            "both_body": -11187.904217839241,
+            "left_only": 153536.3695845008,
+            "right_only": 0.0
+          },
+          "co250-original_c2": {
+            "both_body": -18933.147837221622,
+            "left_only": 7249.146807193756,
+            "right_only": 0.0
+          },
+          "co500-original_c2": {
+            "both_body": 13.718968629837036,
+            "left_only": 4238.302230834961,
+            "right_only": -158284.4875961542
+          }
+        }
+      },
+      "MuST-C dev 2": {
+        "atoms": 122,
+        "ref_chars": 5346,
+        "shared_atoms": 117,
+        "shared_ref_chars": 5095,
+        "arms": {
+          "co250": {
+            "raw_num": 8805.302342772484,
+            "z_num": 8717.797628045082,
+            "w_num": 333726.6198068857,
+            "shared_num": 323290.71022570133,
+            "nonbody_atoms": 2
+          },
+          "co500": {
+            "raw_num": 9110.513097047806,
+            "z_num": 8987.235841155052,
+            "w_num": 347475.5426391959,
+            "shared_num": 341965.6015098095,
+            "nonbody_atoms": 3
+          },
+          "original_c2": {
+            "raw_num": 9280.81263974309,
+            "z_num": 9280.81263974309,
+            "w_num": 356097.65748381615,
+            "shared_num": 338473.5366344452,
+            "nonbody_atoms": 0
+          }
+        },
+        "pairs": {
+          "co250-co500": {
+            "both_body": -18674.891284108162,
+            "left_only": 10435.909581184387,
+            "right_only": -5509.941129386425
+          },
+          "co250-original_c2": {
+            "both_body": -16185.757747292519,
+            "left_only": 0.0,
+            "right_only": -6185.279929637909
+          },
+          "co500-original_c2": {
+            "both_body": 2816.7260751128197,
+            "left_only": 0.0,
+            "right_only": -11438.840919733047
+          }
+        }
+      },
+      "MuST-C dev 3": {
+        "atoms": 170,
+        "ref_chars": 4914,
+        "shared_atoms": 149,
+        "shared_ref_chars": 4459,
+        "arms": {
+          "co250": {
+            "raw_num": 12226.144340634346,
+            "z_num": 11958.731800317764,
+            "w_num": 332229.08673882484,
+            "shared_num": 306263.96341472864,
+            "nonbody_atoms": 4
+          },
+          "co500": {
+            "raw_num": 12064.563193917274,
+            "z_num": 11144.225844740868,
+            "w_num": 322001.06170475483,
+            "shared_num": 316289.2803877592,
+            "nonbody_atoms": 17
+          },
+          "original_c2": {
+            "raw_num": 12512.660616636276,
+            "z_num": 11970.591908693314,
+            "w_num": 330898.1456130743,
+            "shared_num": 313683.4851861,
+            "nonbody_atoms": 10
+          }
+        },
+        "pairs": {
+          "co250-co500": {
+            "both_body": -9830.874900519848,
+            "left_only": 20058.899934589863,
+            "right_only": 0.0
+          },
+          "co250-original_c2": {
+            "both_body": -6523.788370192051,
+            "left_only": 7854.729495942593,
+            "right_only": 0.0
+          },
+          "co500-original_c2": {
+            "both_body": 2605.7952016592026,
+            "left_only": 5711.781316995621,
+            "right_only": -17214.660426974297
+          }
+        }
+      }
+    },
+    "summary": {
+      "co250": {
+        "W": 65.91702047827334,
+        "shared_W": 67.68068514650366,
+        "nonbody_rate": 0.011516314779270634
+      },
+      "co500": {
+        "W": 57.95398459617966,
+        "shared_W": 70.44107496265784,
+        "nonbody_rate": 0.1765834932821497
+      },
+      "original_c2": {
+        "W": 67.7940479866597,
+        "shared_W": 70.0083661658826,
+        "nonbody_rate": 0.02495201535508637
+      }
+    },
+    "contrasts": {
+      "co250-co500": {
+        "shared_delta": -2.760389816154167,
+        "shared_ci": {
+          "ci": [
+            -3.665336856547235,
+            -2.248333028264312
+          ],
+          "valid": 10000
+        },
+        "full_delta": 7.963035882093688,
+        "full_ci": {
+          "ci": [
+            -2.571814970503217,
+            19.84227284174262
+          ],
+          "valid": 10000
+        },
+        "pairwise_coverage_contribution": {
+          "both_body": -2.2767965127031804,
+          "left_only": 10.555878117487383,
+          "right_only": -0.31604572269051423
+        },
+        "shared_talk_delta": {
+          "MuST-C dev 1": -2.2511022989546445,
+          "MuST-C dev 2": -3.665336856547235,
+          "MuST-C dev 3": -2.248333028264312
+        },
+        "shared_leave_one_out": {
+          "MuST-C dev 1": -3.003999189568634,
+          "MuST-C dev 2": -2.249734685929039,
+          "MuST-C dev 3": -2.9966299834796573
+        },
+        "shared_talk_delta_min": [
+          -3.665336856547235,
+          "MuST-C dev 2"
+        ],
+        "shared_talk_delta_max": [
+          -2.248333028264312,
+          "MuST-C dev 3"
+        ],
+        "shared_leave_one_out_min": [
+          -3.003999189568634,
+          "MuST-C dev 1"
+        ],
+        "shared_leave_one_out_max": [
+          -2.249734685929039,
+          "MuST-C dev 2"
+        ]
+      },
+      "co250-original_c2": {
+        "shared_delta": -2.3276810193789372,
+        "shared_ci": {
+          "ci": [
+            -2.9799463020105708,
+            -1.6639429852817593
+          ],
+          "valid": 10000
+        },
+        "full_delta": -1.8770275083863572,
+        "full_ci": {
+          "ci": [
+            -4.1846310656435515,
+            0.27084678993702516
+          ],
+          "valid": 10000
+        },
+        "pairwise_coverage_contribution": {
+          "both_body": -2.3885909117073645,
+          "left_only": 0.8663460079807473,
+          "right_only": -0.3547826046597401
+        },
+        "shared_talk_delta": {
+          "MuST-C dev 1": -2.248100336453586,
+          "MuST-C dev 2": -2.9799463020105708,
+          "MuST-C dev 3": -1.6639429852817593
+        },
+        "shared_leave_one_out": {
+          "MuST-C dev 1": -2.365747140476787,
+          "MuST-C dev 2": -1.9596123943918764,
+          "MuST-C dev 3": -2.633900149646844
+        },
+        "shared_talk_delta_min": [
+          -2.9799463020105708,
+          "MuST-C dev 2"
+        ],
+        "shared_talk_delta_max": [
+          -1.6639429852817593,
+          "MuST-C dev 3"
+        ],
+        "shared_leave_one_out_min": [
+          -2.633900149646844,
+          "MuST-C dev 3"
+        ],
+        "shared_leave_one_out_max": [
+          -1.9596123943918764,
+          "MuST-C dev 2"
+        ]
+      },
+      "co500-original_c2": {
+        "shared_delta": 0.4327087967752296,
+        "shared_ci": {
+          "ci": [
+            0.0030019625010584325,
+            0.6853905545366641
+          ],
+          "valid": 10000
+        },
+        "full_delta": -9.840063390480045,
+        "full_ci": {
+          "ci": [
+            -21.47093203187753,
+            -1.6128160951403345
+          ],
+          "valid": 10000
+        },
+        "pairwise_coverage_contribution": {
+          "both_body": 0.311818300183656,
+          "left_only": 0.5707286651273707,
+          "right_only": -10.722610355791073
+        },
+        "shared_talk_delta": {
+          "MuST-C dev 1": 0.0030019625010584325,
+          "MuST-C dev 2": 0.6853905545366641,
+          "MuST-C dev 3": 0.5843900429825527
+        },
+        "shared_leave_one_out": {
+          "MuST-C dev 1": 0.638252049091847,
+          "MuST-C dev 2": 0.29012229153716246,
+          "MuST-C dev 3": 0.3627298338328133
+        },
+        "shared_talk_delta_min": [
+          0.0030019625010584325,
+          "MuST-C dev 1"
+        ],
+        "shared_talk_delta_max": [
+          0.6853905545366641,
+          "MuST-C dev 2"
+        ],
+        "shared_leave_one_out_min": [
+          0.29012229153716246,
+          "MuST-C dev 2"
+        ],
+        "shared_leave_one_out_max": [
+          0.638252049091847,
+          "MuST-C dev 1"
+        ]
+      }
+    },
+    "coverage": {
+      "shared_ref_chars": 14124,
+      "total_ref_chars": 17434,
+      "ratio": 0.8101411035906849,
+      "shared_atoms": 421,
+      "total_atoms": 521
+    }
+  }
+}

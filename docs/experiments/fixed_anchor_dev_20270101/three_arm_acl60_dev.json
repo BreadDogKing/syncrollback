@@ -1,0 +1,840 @@
+{
+  "xl": {
+    "per_talk": {
+      "ACL dev 1": {
+        "atoms": 108,
+        "ref_chars": 3195,
+        "shared_atoms": 107,
+        "shared_ref_chars": 3116,
+        "arms": {
+          "co250": {
+            "raw_num": 8399.559590220451,
+            "z_num": 8399.559590220451,
+            "w_num": 234688.71405422688,
+            "shared_num": 230207.96680152416,
+            "nonbody_atoms": 0
+          },
+          "co500": {
+            "raw_num": 8372.832053899765,
+            "z_num": 8372.832053899765,
+            "w_num": 232882.30317234993,
+            "shared_num": 228848.0958223343,
+            "nonbody_atoms": 0
+          },
+          "original_c2": {
+            "raw_num": 8430.16381263733,
+            "z_num": 8375.129187107086,
+            "w_num": 232213.6802881956,
+            "shared_num": 232213.6802881956,
+            "nonbody_atoms": 1
+          }
+        },
+        "pairs": {
+          "co250-co500": {
+            "both_body": 1806.4108818769455,
+            "left_only": 0.0,
+            "right_only": 0.0
+          },
+          "co250-original_c2": {
+            "both_body": -2005.7134866714478,
+            "left_only": 4480.747252702713,
+            "right_only": 0.0
+          },
+          "co500-original_c2": {
+            "both_body": -3365.5844658613205,
+            "left_only": 4034.2073500156403,
+            "right_only": 0.0
+          }
+        }
+      },
+      "ACL dev 2": {
+        "atoms": 105,
+        "ref_chars": 3571,
+        "shared_atoms": 93,
+        "shared_ref_chars": 3237,
+        "arms": {
+          "co250": {
+            "raw_num": 7302.520844340324,
+            "z_num": 7202.7140110731125,
+            "w_num": 231723.04033786058,
+            "shared_num": 210077.06574350595,
+            "nonbody_atoms": 1
+          },
+          "co500": {
+            "raw_num": 7392.857401072979,
+            "z_num": 6738.529859483242,
+            "w_num": 218441.14902317524,
+            "shared_num": 212512.5605136156,
+            "nonbody_atoms": 10
+          },
+          "original_c2": {
+            "raw_num": 7474.432827532291,
+            "z_num": 7225.139929354191,
+            "w_num": 229102.6211053133,
+            "shared_num": 212906.7163914442,
+            "nonbody_atoms": 3
+          }
+        },
+        "pairs": {
+          "co250-co500": {
+            "both_body": -3082.473124563694,
+            "left_only": 16364.364439249039,
+            "right_only": 0.0
+          },
+          "co250-original_c2": {
+            "both_body": -2661.1909225583076,
+            "left_only": 5281.610155105591,
+            "right_only": 0.0
+          },
+          "co500-original_c2": {
+            "both_body": -394.155877828598,
+            "left_only": 5928.588509559631,
+            "right_only": -16195.904713869095
+          }
+        }
+      },
+      "ACL dev 3": {
+        "atoms": 107,
+        "ref_chars": 3512,
+        "shared_atoms": 106,
+        "shared_ref_chars": 3490,
+        "arms": {
+          "co250": {
+            "raw_num": 7215.638697147369,
+            "z_num": 7215.638697147369,
+            "w_num": 214701.07656121254,
+            "shared_num": 213217.85033345222,
+            "nonbody_atoms": 0
+          },
+          "co500": {
+            "raw_num": 7378.339838981628,
+            "z_num": 7294.759023189545,
+            "w_num": 219060.83351373672,
+            "shared_num": 219060.83351373672,
+            "nonbody_atoms": 1
+          },
+          "original_c2": {
+            "raw_num": 7344.4212302565575,
+            "z_num": 7344.4212302565575,
+            "w_num": 220424.71287995577,
+            "shared_num": 218872.74071723223,
+            "nonbody_atoms": 0
+          }
+        },
+        "pairs": {
+          "co250-co500": {
+            "both_body": -5842.9831802845,
+            "left_only": 1483.226227760315,
+            "right_only": 0.0
+          },
+          "co250-original_c2": {
+            "both_body": -5723.636318743229,
+            "left_only": 0.0,
+            "right_only": 0.0
+          },
+          "co500-original_c2": {
+            "both_body": 188.09279650449753,
+            "left_only": 0.0,
+            "right_only": -1551.9721627235413
+          }
+        }
+      },
+      "ACL dev 4": {
+        "atoms": 82,
+        "ref_chars": 2628,
+        "shared_atoms": 79,
+        "shared_ref_chars": 2580,
+        "arms": {
+          "co250": {
+            "raw_num": 6459.527695178986,
+            "z_num": 6459.527695178986,
+            "w_num": 197890.77863693237,
+            "shared_num": 193980.8307647705,
+            "nonbody_atoms": 0
+          },
+          "co500": {
+            "raw_num": 6382.925021648407,
+            "z_num": 6382.925021648407,
+            "w_num": 195665.50600528717,
+            "shared_num": 191773.56816530228,
+            "nonbody_atoms": 0
+          },
+          "original_c2": {
+            "raw_num": 6394.914844632149,
+            "z_num": 6152.838757634163,
+            "w_num": 192088.29142451286,
+            "shared_num": 192088.29142451286,
+            "nonbody_atoms": 3
+          }
+        },
+        "pairs": {
+          "co250-co500": {
+            "both_body": 2225.2726316452026,
+            "left_only": 0.0,
+            "right_only": 0.0
+          },
+          "co250-original_c2": {
+            "both_body": 1892.5393402576447,
+            "left_only": 3909.9478721618652,
+            "right_only": 0.0
+          },
+          "co500-original_c2": {
+            "both_body": -314.72325921058655,
+            "left_only": 3891.937839984894,
+            "right_only": 0.0
+          }
+        }
+      },
+      "ACL dev 5": {
+        "atoms": 66,
+        "ref_chars": 2159,
+        "shared_atoms": 66,
+        "shared_ref_chars": 2159,
+        "arms": {
+          "co250": {
+            "raw_num": 4699.643093347549,
+            "z_num": 4699.643093347549,
+            "w_num": 140595.53364515305,
+            "shared_num": 140595.53364515305,
+            "nonbody_atoms": 0
+          },
+          "co500": {
+            "raw_num": 4763.938781619072,
+            "z_num": 4763.938781619072,
+            "w_num": 143933.4216117859,
+            "shared_num": 143933.4216117859,
+            "nonbody_atoms": 0
+          },
+          "original_c2": {
+            "raw_num": 4702.209448814392,
+            "z_num": 4702.209448814392,
+            "w_num": 140266.93167984486,
+            "shared_num": 140266.93167984486,
+            "nonbody_atoms": 0
+          }
+        },
+        "pairs": {
+          "co250-co500": {
+            "both_body": -3337.887966632843,
+            "left_only": 0.0,
+            "right_only": 0.0
+          },
+          "co250-original_c2": {
+            "both_body": 328.6019653081894,
+            "left_only": 0.0,
+            "right_only": 0.0
+          },
+          "co500-original_c2": {
+            "both_body": 3666.4899319410324,
+            "left_only": 0.0,
+            "right_only": 0.0
+          }
+        }
+      }
+    },
+    "summary": {
+      "co250": {
+        "W": 67.67999623202027,
+        "shared_W": 67.76020074670181,
+        "nonbody_rate": 0.002136752136752137
+      },
+      "co500": {
+        "W": 67.04170018760935,
+        "shared_W": 68.31219857542003,
+        "nonbody_rate": 0.023504273504273504
+      },
+      "original_c2": {
+        "W": 67.3147187107748,
+        "shared_W": 68.32727749974144,
+        "nonbody_rate": 0.014957264957264958
+      }
+    },
+    "contrasts": {
+      "co250-co500": {
+        "shared_delta": -0.5519978287182069,
+        "shared_ci": {
+          "ci": [
+            -1.4308384632916642,
+            0.3568014453293679
+          ],
+          "valid": 10000
+        },
+        "full_delta": 0.638296044410917,
+        "full_ci": {
+          "ci": [
+            -0.9532016057756196,
+            2.4989070070366703
+          ],
+          "valid": 10000
+        },
+        "pairwise_coverage_contribution": {
+          "both_body": -0.5464096088920604,
+          "left_only": 1.1847056533029774,
+          "right_only": 0.0
+        },
+        "shared_talk_delta": {
+          "ACL dev 1": 0.43641559024065235,
+          "ACL dev 2": -0.75239257649356,
+          "ACL dev 3": -1.6742072149812322,
+          "ACL dev 4": 0.8555281393287718,
+          "ACL dev 5": -1.5460342596724608
+        },
+        "shared_leave_one_out": {
+          "ACL dev 1": -0.8206090456618494,
+          "ACL dev 2": -0.49482041148164296,
+          "ACL dev 3": -0.19890454003645805,
+          "ACL dev 4": -0.854565483905776,
+          "ACL dev 5": -0.37924369087467197
+        },
+        "shared_talk_delta_min": [
+          -1.6742072149812322,
+          "ACL dev 3"
+        ],
+        "shared_talk_delta_max": [
+          0.8555281393287718,
+          "ACL dev 4"
+        ],
+        "shared_leave_one_out_min": [
+          -0.854565483905776,
+          "ACL dev 4"
+        ],
+        "shared_leave_one_out_max": [
+          -0.19890454003645805,
+          "ACL dev 3"
+        ]
+      },
+      "co250-original_c2": {
+        "shared_delta": -0.5670767530396288,
+        "shared_ci": {
+          "ci": [
+            -1.1861921221840968,
+            0.24182166094266686
+          ],
+          "valid": 10000
+        },
+        "full_delta": 0.36527752124547086,
+        "full_ci": {
+          "ci": [
+            -0.7748660648516325,
+            1.4952609692312326
+          ],
+          "valid": 10000
+        },
+        "pairwise_coverage_contribution": {
+          "both_body": -0.5422767621909824,
+          "left_only": 0.9075542834364533,
+          "right_only": 0.0
+        },
+        "shared_talk_delta": {
+          "ACL dev 1": -0.6436821202411578,
+          "ACL dev 2": -0.8741583713124039,
+          "ACL dev 3": -1.6203124308825223,
+          "ACL dev 4": 0.7335423799448235,
+          "ACL dev 5": 0.15220100292181074
+        },
+        "shared_leave_one_out": {
+          "ACL dev 1": -0.5462584795179156,
+          "ACL dev 2": -0.47945901850027467,
+          "ACL dev 3": -0.2356854335596705,
+          "ACL dev 4": -0.8466632688786463,
+          "ACL dev 5": -0.6920804296975012
+        },
+        "shared_talk_delta_min": [
+          -1.6203124308825223,
+          "ACL dev 3"
+        ],
+        "shared_talk_delta_max": [
+          0.7335423799448235,
+          "ACL dev 4"
+        ],
+        "shared_leave_one_out_min": [
+          -0.8466632688786463,
+          "ACL dev 4"
+        ],
+        "shared_leave_one_out_max": [
+          -0.2356854335596705,
+          "ACL dev 3"
+        ]
+      },
+      "co500-original_c2": {
+        "shared_delta": -0.015078924321421968,
+        "shared_ci": {
+          "ci": [
+            -0.6630810650077864,
+            0.837041699917351
+          ],
+          "valid": 10000
+        },
+        "full_delta": -0.2730185231654461,
+        "full_ci": {
+          "ci": [
+            -1.791917820154683,
+            1.186939612309891
+          ],
+          "valid": 10000
+        },
+        "pairwise_coverage_contribution": {
+          "both_body": -0.014595477892796225,
+          "left_only": 0.9196637039203561,
+          "right_only": -1.178086749193006
+        },
+        "shared_talk_delta": {
+          "ACL dev 1": -1.0800977104818101,
+          "ACL dev 2": -0.121765794818844,
+          "ACL dev 3": 0.053894784098709896,
+          "ACL dev 4": -0.12198575938394828,
+          "ACL dev 5": 1.6982352625942716
+        },
+        "shared_leave_one_out": {
+          "ACL dev 1": 0.2743505661439338,
+          "ACL dev 2": 0.015361392981368259,
+          "ACL dev 3": -0.03678089352321246,
+          "ACL dev 4": 0.007902215027129763,
+          "ACL dev 5": -0.31283673882282925
+        },
+        "shared_talk_delta_min": [
+          -1.0800977104818101,
+          "ACL dev 1"
+        ],
+        "shared_talk_delta_max": [
+          1.6982352625942716,
+          "ACL dev 5"
+        ],
+        "shared_leave_one_out_min": [
+          -0.31283673882282925,
+          "ACL dev 5"
+        ],
+        "shared_leave_one_out_max": [
+          0.2743505661439338,
+          "ACL dev 1"
+        ]
+      }
+    },
+    "coverage": {
+      "shared_ref_chars": 14582,
+      "total_ref_chars": 15065,
+      "ratio": 0.9679389312977099,
+      "shared_atoms": 451,
+      "total_atoms": 468
+    }
+  },
+  "xxl": {
+    "per_talk": {
+      "ACL dev 1": {
+        "atoms": 108,
+        "ref_chars": 3195,
+        "shared_atoms": 107,
+        "shared_ref_chars": 3116,
+        "arms": {
+          "co250": {
+            "raw_num": 8828.433066606522,
+            "z_num": 8828.433066606522,
+            "w_num": 251994.08443570137,
+            "shared_num": 246351.92123055458,
+            "nonbody_atoms": 0
+          },
+          "co500": {
+            "raw_num": 8810.041105747223,
+            "z_num": 8810.041105747223,
+            "w_num": 250828.17871272564,
+            "shared_num": 244898.6422866583,
+            "nonbody_atoms": 0
+          },
+          "original_c2": {
+            "raw_num": 8869.248986244202,
+            "z_num": 8837.02927827835,
+            "w_num": 249123.14883768559,
+            "shared_num": 249123.14883768559,
+            "nonbody_atoms": 1
+          }
+        },
+        "pairs": {
+          "co250-co500": {
+            "both_body": 1165.905722975731,
+            "left_only": 0.0,
+            "right_only": 0.0
+          },
+          "co250-original_c2": {
+            "both_body": -2771.2276071310043,
+            "left_only": 5642.16320514679,
+            "right_only": 0.0
+          },
+          "co500-original_c2": {
+            "both_body": -4224.506551027298,
+            "left_only": 5929.536426067352,
+            "right_only": 0.0
+          }
+        }
+      },
+      "ACL dev 2": {
+        "atoms": 105,
+        "ref_chars": 3571,
+        "shared_atoms": 93,
+        "shared_ref_chars": 3237,
+        "arms": {
+          "co250": {
+            "raw_num": 7648.341904580593,
+            "z_num": 7554.117988049984,
+            "w_num": 245720.98044902086,
+            "shared_num": 222044.87413316965,
+            "nonbody_atoms": 1
+          },
+          "co500": {
+            "raw_num": 7606.347709149122,
+            "z_num": 7091.404973715544,
+            "w_num": 233458.3265736699,
+            "shared_num": 227158.13121944666,
+            "nonbody_atoms": 10
+          },
+          "original_c2": {
+            "raw_num": 7729.519256949425,
+            "z_num": 7528.7293046712875,
+            "w_num": 243696.90929949284,
+            "shared_num": 226712.19376027584,
+            "nonbody_atoms": 3
+          }
+        },
+        "pairs": {
+          "co250-co500": {
+            "both_body": -5091.445076465607,
+            "left_only": 17354.09895181656,
+            "right_only": 0.0
+          },
+          "co250-original_c2": {
+            "both_body": -4297.936214506626,
+            "left_only": 6322.007364034653,
+            "right_only": 0.0
+          },
+          "co500-original_c2": {
+            "both_body": 445.93745917081833,
+            "left_only": 6300.195354223251,
+            "right_only": -16984.715539216995
+          }
+        }
+      },
+      "ACL dev 3": {
+        "atoms": 107,
+        "ref_chars": 3512,
+        "shared_atoms": 106,
+        "shared_ref_chars": 3490,
+        "arms": {
+          "co250": {
+            "raw_num": 7236.899641156197,
+            "z_num": 7236.899641156197,
+            "w_num": 223279.65332120657,
+            "shared_num": 221726.1150702834,
+            "nonbody_atoms": 0
+          },
+          "co500": {
+            "raw_num": 7450.15305429697,
+            "z_num": 7412.137557566166,
+            "w_num": 230237.41009235382,
+            "shared_num": 230237.41009235382,
+            "nonbody_atoms": 1
+          },
+          "original_c2": {
+            "raw_num": 7340.842237323523,
+            "z_num": 7340.842237323523,
+            "w_num": 228560.39253398776,
+            "shared_num": 226839.23419639468,
+            "nonbody_atoms": 0
+          }
+        },
+        "pairs": {
+          "co250-co500": {
+            "both_body": -8511.295022070408,
+            "left_only": 1553.5382509231567,
+            "right_only": 0.0
+          },
+          "co250-original_c2": {
+            "both_body": -5280.739212781191,
+            "left_only": 0.0,
+            "right_only": 0.0
+          },
+          "co500-original_c2": {
+            "both_body": 3398.175895959139,
+            "left_only": 0.0,
+            "right_only": -1721.1583375930786
+          }
+        }
+      },
+      "ACL dev 4": {
+        "atoms": 82,
+        "ref_chars": 2628,
+        "shared_atoms": 79,
+        "shared_ref_chars": 2580,
+        "arms": {
+          "co250": {
+            "raw_num": 6811.639428138733,
+            "z_num": 6811.639428138733,
+            "w_num": 211506.7184984684,
+            "shared_num": 207140.29404520988,
+            "nonbody_atoms": 0
+          },
+          "co500": {
+            "raw_num": 6704.491847753525,
+            "z_num": 6704.491847753525,
+            "w_num": 208542.04194247723,
+            "shared_num": 204220.3330487013,
+            "nonbody_atoms": 0
+          },
+          "original_c2": {
+            "raw_num": 6649.338857829571,
+            "z_num": 6493.400339782238,
+            "w_num": 205612.92818188667,
+            "shared_num": 205612.92818188667,
+            "nonbody_atoms": 3
+          }
+        },
+        "pairs": {
+          "co250-co500": {
+            "both_body": 2964.676555991173,
+            "left_only": 0.0,
+            "right_only": 0.0
+          },
+          "co250-original_c2": {
+            "both_body": 1527.3658633232117,
+            "left_only": 4366.424453258514,
+            "right_only": 0.0
+          },
+          "co500-original_c2": {
+            "both_body": -1392.5951331853867,
+            "left_only": 4321.70889377594,
+            "right_only": 0.0
+          }
+        }
+      },
+      "ACL dev 5": {
+        "atoms": 66,
+        "ref_chars": 2159,
+        "shared_atoms": 66,
+        "shared_ref_chars": 2159,
+        "arms": {
+          "co250": {
+            "raw_num": 4980.493122339249,
+            "z_num": 4980.493122339249,
+            "w_num": 152084.54847037792,
+            "shared_num": 152084.54847037792,
+            "nonbody_atoms": 0
+          },
+          "co500": {
+            "raw_num": 5103.432410955429,
+            "z_num": 5103.432410955429,
+            "w_num": 157809.38592255116,
+            "shared_num": 157809.38592255116,
+            "nonbody_atoms": 0
+          },
+          "original_c2": {
+            "raw_num": 5019.455578923225,
+            "z_num": 5019.455578923225,
+            "w_num": 153771.3625252247,
+            "shared_num": 153771.3625252247,
+            "nonbody_atoms": 0
+          }
+        },
+        "pairs": {
+          "co250-co500": {
+            "both_body": -5724.837452173233,
+            "left_only": 0.0,
+            "right_only": 0.0
+          },
+          "co250-original_c2": {
+            "both_body": -1686.8140548467636,
+            "left_only": 0.0,
+            "right_only": 0.0
+          },
+          "co500-original_c2": {
+            "both_body": 4038.0233973264694,
+            "left_only": 0.0,
+            "right_only": 0.0
+          }
+        }
+      }
+    },
+    "summary": {
+      "co250": {
+        "W": 71.99375938763858,
+        "shared_W": 71.9618538574678,
+        "nonbody_rate": 0.002136752136752137
+      },
+      "co500": {
+        "W": 71.74745059699819,
+        "shared_W": 72.98888373129277,
+        "nonbody_rate": 0.023504273504273504
+      },
+      "original_c2": {
+        "W": 71.74010895308845,
+        "shared_W": 72.83355283921736,
+        "nonbody_rate": 0.014957264957264958
+      }
+    },
+    "contrasts": {
+      "co250-co500": {
+        "shared_delta": -1.027029873824973,
+        "shared_ci": {
+          "ci": [
+            -2.3106654306683376,
+            0.34485781646168695
+          ],
+          "valid": 10000
+        },
+        "full_delta": 0.2463087906403831,
+        "full_ci": {
+          "ci": [
+            -1.6777040954011078,
+            2.1953419825723093
+          ],
+          "valid": 10000
+        },
+        "pairwise_coverage_contribution": {
+          "both_body": -1.008761717341012,
+          "left_only": 1.255070507981395,
+          "right_only": 0.0
+        },
+        "shared_talk_delta": {
+          "ACL dev 1": 0.4663924723672316,
+          "ACL dev 2": -1.5796283862456002,
+          "ACL dev 3": -2.438766481968598,
+          "ACL dev 4": 1.131767828104108,
+          "ACL dev 5": -2.6516153090195616
+        },
+        "shared_leave_one_out": {
+          "ACL dev 1": -1.4328823097865035,
+          "ACL dev 2": -0.8693602938597399,
+          "ACL dev 3": -0.5828393975879327,
+          "ACL dev 4": -1.4910940357127442,
+          "ACL dev 5": -0.744692277867063
+        },
+        "shared_talk_delta_min": [
+          -2.6516153090195616,
+          "ACL dev 5"
+        ],
+        "shared_talk_delta_max": [
+          1.131767828104108,
+          "ACL dev 4"
+        ],
+        "shared_leave_one_out_min": [
+          -1.4910940357127442,
+          "ACL dev 4"
+        ],
+        "shared_leave_one_out_max": [
+          -0.5828393975879327,
+          "ACL dev 3"
+        ]
+      },
+      "co250-original_c2": {
+        "shared_delta": -0.8716989817495553,
+        "shared_ci": {
+          "ci": [
+            -1.360897429147613,
+            -0.13489921528496637
+          ],
+          "valid": 10000
+        },
+        "full_delta": 0.2536504345501217,
+        "full_ci": {
+          "ci": [
+            -0.9224730078775677,
+            1.3745965519311911
+          ],
+          "valid": 10000
+        },
+        "pairwise_coverage_contribution": {
+          "both_body": -0.8303585281076915,
+          "left_only": 1.0840089626578133,
+          "right_only": 0.0
+        },
+        "shared_talk_delta": {
+          "ACL dev 1": -0.8893541743039166,
+          "ACL dev 2": -1.441865810042073,
+          "ACL dev 3": -1.4650771134989309,
+          "ACL dev 4": 0.592002272605896,
+          "ACL dev 5": -0.78129414305084
+        },
+        "shared_leave_one_out": {
+          "ACL dev 1": -0.8669010068673478,
+          "ACL dev 2": -0.709016740834361,
+          "ACL dev 3": -0.6849977845078206,
+          "ACL dev 4": -1.186342310881122,
+          "ACL dev 5": -0.8874104883703816
+        },
+        "shared_talk_delta_min": [
+          -1.4650771134989309,
+          "ACL dev 3"
+        ],
+        "shared_talk_delta_max": [
+          0.592002272605896,
+          "ACL dev 4"
+        ],
+        "shared_leave_one_out_min": [
+          -1.186342310881122,
+          "ACL dev 4"
+        ],
+        "shared_leave_one_out_max": [
+          -0.6849977845078206,
+          "ACL dev 3"
+        ]
+      },
+      "co500-original_c2": {
+        "shared_delta": 0.15533089207541778,
+        "shared_ci": {
+          "ci": [
+            -0.7374575096899686,
+            1.1253407949910863
+          ],
+          "valid": 10000
+        },
+        "full_delta": 0.007341643909738581,
+        "full_ci": {
+          "ci": [
+            -1.5566109747816188,
+            1.3252121352885806
+          ],
+          "valid": 10000
+        },
+        "pairwise_coverage_contribution": {
+          "both_body": 0.1503508176729998,
+          "left_only": 1.098668481517859,
+          "right_only": -1.2416776552811202
+        },
+        "shared_talk_delta": {
+          "ACL dev 1": -1.3557466466711483,
+          "ACL dev 2": 0.13776257620352744,
+          "ACL dev 3": 0.9736893684696672,
+          "ACL dev 4": -0.5397655554982119,
+          "ACL dev 5": 1.8703211659687213
+        },
+        "shared_leave_one_out": {
+          "ACL dev 1": 0.5659813029191557,
+          "ACL dev 2": 0.1603435530253789,
+          "ACL dev 3": -0.10215838691988792,
+          "ACL dev 4": 0.3047517248316221,
+          "ACL dev 5": -0.14271821050331865
+        },
+        "shared_talk_delta_min": [
+          -1.3557466466711483,
+          "ACL dev 1"
+        ],
+        "shared_talk_delta_max": [
+          1.8703211659687213,
+          "ACL dev 5"
+        ],
+        "shared_leave_one_out_min": [
+          -0.14271821050331865,
+          "ACL dev 5"
+        ],
+        "shared_leave_one_out_max": [
+          0.5659813029191557,
+          "ACL dev 1"
+        ]
+      }
+    },
+    "coverage": {
+      "shared_ref_chars": 14582,
+      "total_ref_chars": 15065,
+      "ratio": 0.9679389312977099,
+      "shared_atoms": 451,
+      "total_atoms": 468
+    }
+  }
+}

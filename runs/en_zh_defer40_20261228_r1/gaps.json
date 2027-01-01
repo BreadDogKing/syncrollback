@@ -1,0 +1,189 @@
+{
+  "legacy_no_retain": {
+    "talks_ge_1": 28,
+    "talks_ge_2": 11,
+    "talks_ge_3": 8,
+    "talks_ge_5": 2,
+    "talks_ge_10": 1,
+    "talks_ge_15": 0,
+    "streaks": 50,
+    "consecutive_waits": 34,
+    "longest": {
+      "n": 12,
+      "before_final": true,
+      "start": 8,
+      "end": 19,
+      "last_R": 0,
+      "following_tokens": 0,
+      "full_rejections": 0,
+      "eos": 12
+    },
+    "stops": {
+      "eos": 365
+    }
+  },
+  "no_retain": {
+    "talks_ge_1": 28,
+    "talks_ge_2": 7,
+    "talks_ge_3": 4,
+    "talks_ge_5": 1,
+    "talks_ge_10": 0,
+    "talks_ge_15": 0,
+    "streaks": 47,
+    "consecutive_waits": 15,
+    "longest": {
+      "n": 7,
+      "before_final": true,
+      "start": 3,
+      "end": 9,
+      "last_R": 336,
+      "following_tokens": 22,
+      "full_rejections": 0,
+      "eos": 7
+    },
+    "stops": {
+      "eos": 365
+    }
+  },
+  "sync_rollback_v1": {
+    "talks_ge_1": 25,
+    "talks_ge_2": 12,
+    "talks_ge_3": 7,
+    "talks_ge_5": 1,
+    "talks_ge_10": 0,
+    "talks_ge_15": 0,
+    "streaks": 49,
+    "consecutive_waits": 26,
+    "longest": {
+      "n": 7,
+      "before_final": true,
+      "start": 3,
+      "end": 9,
+      "last_R": 345,
+      "following_tokens": 22,
+      "full_rejections": 0,
+      "eos": 7
+    },
+    "stops": {
+      "eos": 365
+    }
+  },
+  "sync_rollback_v2": {
+    "talks_ge_1": 25,
+    "talks_ge_2": 11,
+    "talks_ge_3": 8,
+    "talks_ge_5": 2,
+    "talks_ge_10": 1,
+    "talks_ge_15": 1,
+    "streaks": 48,
+    "consecutive_waits": 38,
+    "longest": {
+      "n": 16,
+      "before_final": true,
+      "start": 4,
+      "end": 19,
+      "last_R": 776,
+      "following_tokens": 48,
+      "full_rejections": 0,
+      "eos": 16
+    },
+    "stops": {
+      "eos": 364,
+      "end_of_stream": 1
+    }
+  },
+  "sync_rollback_v3": {
+    "talks_ge_1": 26,
+    "talks_ge_2": 9,
+    "talks_ge_3": 6,
+    "talks_ge_5": 2,
+    "talks_ge_10": 1,
+    "talks_ge_15": 1,
+    "streaks": 52,
+    "consecutive_waits": 34,
+    "longest": {
+      "n": 16,
+      "before_final": true,
+      "start": 4,
+      "end": 19,
+      "last_R": 776,
+      "following_tokens": 48,
+      "full_rejections": 0,
+      "eos": 16
+    },
+    "stops": {
+      "eos": 364,
+      "end_of_stream": 1
+    }
+  },
+  "Fixed@sync_rollback_v1": {
+    "talks_ge_1": 27,
+    "talks_ge_2": 10,
+    "talks_ge_3": 5,
+    "talks_ge_5": 2,
+    "talks_ge_10": 1,
+    "talks_ge_15": 0,
+    "streaks": 50,
+    "consecutive_waits": 28,
+    "longest": {
+      "n": 10,
+      "before_final": false,
+      "start": 5,
+      "end": 14,
+      "last_R": 500,
+      "following_tokens": 33,
+      "full_rejections": 0,
+      "eos": 10
+    },
+    "stops": {
+      "eos": 365
+    }
+  },
+  "Fixed@sync_rollback_v2": {
+    "talks_ge_1": 26,
+    "talks_ge_2": 10,
+    "talks_ge_3": 6,
+    "talks_ge_5": 2,
+    "talks_ge_10": 1,
+    "talks_ge_15": 1,
+    "streaks": 47,
+    "consecutive_waits": 35,
+    "longest": {
+      "n": 15,
+      "before_final": true,
+      "start": 5,
+      "end": 19,
+      "last_R": 741,
+      "following_tokens": 48,
+      "full_rejections": 0,
+      "eos": 15
+    },
+    "stops": {
+      "eos": 364,
+      "end_of_stream": 1
+    }
+  },
+  "Fixed@sync_rollback_v3": {
+    "talks_ge_1": 28,
+    "talks_ge_2": 8,
+    "talks_ge_3": 5,
+    "talks_ge_5": 1,
+    "talks_ge_10": 0,
+    "talks_ge_15": 0,
+    "streaks": 51,
+    "consecutive_waits": 19,
+    "longest": {
+      "n": 6,
+      "before_final": false,
+      "start": 5,
+      "end": 10,
+      "last_R": 308,
+      "following_tokens": 26,
+      "full_rejections": 0,
+      "eos": 6
+    },
+    "stops": {
+      "eos": 365
+    }
+  }
+}

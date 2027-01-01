@@ -1,9 +1,9 @@
-"""Stage 0b: Calibrate Top-8 Qwen3 GQA Cross-Modal Alignment Heads (`top8_heads_{lang}.json`).
+"""Stage 0b: Calibrate Top-6 Qwen3 GQA Cross-Modal Alignment Heads (`top6_heads_{lang}.json`).
 
 Runs teacher-forced decoding on ~500 word-aligned dev utterances using our native SDPA
 `qwen3_raw_kv_fastdoa` hook (zero `eager` fallback!), aggregates per-head audio alignment
 scores across all `(layer_idx, q_head)` pairs via `calibrate_top_alignment_heads`, and saves
-`checkpoints/top8_heads_{lang}.json` for Stage 1 Fast-DOA tracking.
+`checkpoints/top6_heads_{lang}.json` for Stage 1 Fast-DOA tracking.
 """
 
 from __future__ import annotations
@@ -145,7 +145,7 @@ def calibrate_heads_on_backbone(
     records: Sequence[Dict[str, Any]],
     *,
     tgt_lang: str,
-    top_k: int = 8,
+    top_k: int = 6,
     max_samples: int = 500,
 ) -> Dict[str, Any]:
     """Run teacher-forced all-head alignment calibration and return Top-K heads + scores."""
@@ -243,14 +243,14 @@ def calibrate_heads_on_backbone(
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    parser = argparse.ArgumentParser(description="Stage 0b: Calibrate Top-8 Qwen3 GQA alignment heads.")
+    parser = argparse.ArgumentParser(description="Stage 0b: Calibrate Top-6 Qwen3 GQA alignment heads.")
     parser.add_argument("--manifest-jsonl", required=True, help="JSONL with wav_path, target_text, optional words")
     parser.add_argument("--whisper-path", required=True)
     parser.add_argument("--qwen-path", required=True)
     parser.add_argument("--simulsense-dir", required=True)
     parser.add_argument("--tgt-lang", required=True, choices=["zh", "de", "ja", "fr", "es"])
     parser.add_argument("--output-json", required=True)
-    parser.add_argument("--top-k", type=int, default=8)
+    parser.add_argument("--top-k", type=int, default=6)
     parser.add_argument("--max-samples", type=int, default=500)
     parser.add_argument(
         "--streaming-prompt-mode",

@@ -1,0 +1,521 @@
+{
+  "source": "Reused En-Zh dev32, 30 valid talks. One source-clock fork. No training.",
+  "clocks": "OmniSTEval CA-LAAL ms and pooled path compute / speech. Shared execution times charged per path.",
+  "speech_seconds": 208.89,
+  "counts": {
+    "replayed_turns": 233,
+    "drift_turns": 0,
+    "balanced_positive": 140,
+    "quiet_turns": 2,
+    "event_tokens": 128,
+    "merged_tokens": 69,
+    "gap_flips": 0,
+    "distinct_drafts": 554,
+    "fork_nodes": 40,
+    "shared_pre_first_fork": 26,
+    "zero_query_nodes": 135,
+    "mapped": 554
+  },
+  "gap_check": {
+    "immediate_event_cases": 30,
+    "at_opportunity": 26,
+    "n_tokens": 81,
+    "top32_alias_present": 40,
+    "n_gap_changed": 18,
+    "crossed_1": 0,
+    "changed_prefix": 0
+  },
+  "oracle_whole_draft_cases": 1,
+  "arms": {
+    "now": {
+      "n": 30,
+      "delayed": 0,
+      "ca_n": 30,
+      "CA_LAAL_ms": 3599.7495219294697,
+      "RTF": 1.8063159716171606,
+      "empty": 0,
+      "capped": 0,
+      "held_char": 0,
+      "first_draft_after_last_nonempty_hold": {
+        "reach": {
+          "kv": 0,
+          "mapped": 0,
+          "query": 0,
+          "positive": 0,
+          "peak": 0
+        },
+        "empty": 0
+      },
+      "controller_release": null,
+      "withheld_nonempty_turns": 0,
+      "rescues": 0,
+      "losses": 0,
+      "net": 0,
+      "net_rate": 0,
+      "new_omission": 0,
+      "new_wrong": 0,
+      "new_double": 0,
+      "correct_held": 0,
+      "correct_suffix": 0,
+      "suffix_cases": 0,
+      "ci95": [
+        0,
+        0
+      ]
+    },
+    "wait1": {
+      "n": 30,
+      "delayed": 26,
+      "ca_n": 30,
+      "CA_LAAL_ms": 4309.798927563737,
+      "RTF": 1.819792982832684,
+      "empty": 0,
+      "capped": 0,
+      "held_char": 140,
+      "first_draft_after_last_nonempty_hold": {
+        "reach": {
+          "kv": 26,
+          "mapped": 26,
+          "query": 14,
+          "positive": 14,
+          "peak": 6
+        },
+        "empty": 12
+      },
+      "controller_release": {
+        "n": 26,
+        "age2": 3,
+        "empty": 12,
+        "no_later_text": 0,
+        "at_release": {
+          "kv": 26,
+          "mapped": 26,
+          "query": 14,
+          "positive": 14,
+          "peak": 6
+        },
+        "first_later_reach": {
+          "kv": 26,
+          "mapped": 26,
+          "query": 26,
+          "positive": 26,
+          "peak": 13
+        }
+      },
+      "withheld_nonempty_turns": 26,
+      "rescues": 1,
+      "losses": 1,
+      "net": 0,
+      "net_rate": 0,
+      "new_omission": 1,
+      "new_wrong": 0,
+      "new_double": 0,
+      "correct_held": 123,
+      "correct_suffix": 69,
+      "suffix_cases": 19,
+      "ci95": [
+        -0.1,
+        0.1
+      ]
+    },
+    "wait2": {
+      "n": 30,
+      "delayed": 26,
+      "ca_n": 30,
+      "CA_LAAL_ms": 5069.3770906664495,
+      "RTF": 1.8281574846460737,
+      "empty": 0,
+      "capped": 0,
+      "held_char": 140,
+      "first_draft_after_last_nonempty_hold": {
+        "reach": {
+          "kv": 26,
+          "mapped": 26,
+          "query": 5,
+          "positive": 5,
+          "peak": 1
+        },
+        "empty": 21
+      },
+      "controller_release": {
+        "n": 26,
+        "age2": 26,
+        "empty": 14,
+        "no_later_text": 0,
+        "at_release": {
+          "kv": 26,
+          "mapped": 26,
+          "query": 12,
+          "positive": 12,
+          "peak": 5
+        },
+        "first_later_reach": {
+          "kv": 26,
+          "mapped": 26,
+          "query": 26,
+          "positive": 26,
+          "peak": 14
+        }
+      },
+      "withheld_nonempty_turns": 39,
+      "rescues": 1,
+      "losses": 2,
+      "net": -1,
+      "net_rate": -0.03333333333333333,
+      "new_omission": 2,
+      "new_wrong": 0,
+      "new_double": 0,
+      "correct_held": 123,
+      "correct_suffix": 69,
+      "suffix_cases": 19,
+      "ci95": [
+        -0.13333333333333333,
+        0.06666666666666667
+      ]
+    },
+    "fixed_tail": {
+      "n": 30,
+      "delayed": 26,
+      "ca_n": 30,
+      "CA_LAAL_ms": 3932.638019849052,
+      "RTF": 1.8294864026088165,
+      "empty": 0,
+      "capped": 0,
+      "held_char": 64,
+      "first_draft_after_last_nonempty_hold": {
+        "reach": {
+          "kv": 26,
+          "mapped": 26,
+          "query": 21,
+          "positive": 21,
+          "peak": 7
+        },
+        "empty": 5
+      },
+      "controller_release": {
+        "n": 26,
+        "age2": 3,
+        "empty": 5,
+        "no_later_text": 0,
+        "at_release": {
+          "kv": 26,
+          "mapped": 26,
+          "query": 21,
+          "positive": 21,
+          "peak": 7
+        },
+        "first_later_reach": {
+          "kv": 26,
+          "mapped": 26,
+          "query": 26,
+          "positive": 26,
+          "peak": 10
+        }
+      },
+      "withheld_nonempty_turns": 26,
+      "rescues": 0,
+      "losses": 0,
+      "net": 0,
+      "net_rate": 0,
+      "new_omission": 0,
+      "new_wrong": 0,
+      "new_double": 0,
+      "correct_held": 52,
+      "correct_suffix": 0,
+      "suffix_cases": 0,
+      "ci95": [
+        0,
+        0
+      ]
+    },
+    "gap": {
+      "n": 30,
+      "delayed": 22,
+      "ca_n": 30,
+      "CA_LAAL_ms": 4250.596818709753,
+      "RTF": 1.8222942349305988,
+      "empty": 0,
+      "capped": 0,
+      "held_char": 105,
+      "first_draft_after_last_nonempty_hold": {
+        "reach": {
+          "kv": 22,
+          "mapped": 22,
+          "query": 14,
+          "positive": 14,
+          "peak": 5
+        },
+        "empty": 8
+      },
+      "controller_release": {
+        "n": 22,
+        "age2": 3,
+        "empty": 8,
+        "no_later_text": 0,
+        "at_release": {
+          "kv": 22,
+          "mapped": 22,
+          "query": 14,
+          "positive": 14,
+          "peak": 5
+        },
+        "first_later_reach": {
+          "kv": 22,
+          "mapped": 22,
+          "query": 22,
+          "positive": 22,
+          "peak": 9
+        }
+      },
+      "withheld_nonempty_turns": 22,
+      "rescues": 0,
+      "losses": 1,
+      "net": -1,
+      "net_rate": -0.03333333333333333,
+      "new_omission": 1,
+      "new_wrong": 0,
+      "new_double": 0,
+      "correct_held": 90,
+      "correct_suffix": 48,
+      "suffix_cases": 15,
+      "ci95": [
+        -0.1,
+        0
+      ],
+      "same_mean_latency_expectation": {
+        "weights": {
+          "fixed_tail": 0.15696777593601852,
+          "wait1": 0.8430322240639815
+        },
+        "expectation": {
+          "utility": 0.0,
+          "CA_LAAL_ms": 4250.596818709753,
+          "RTF": 1.8213145373761577,
+          "net": 0.0,
+          "delayed": 26.0,
+          "suffix_total": 58.16922346041472,
+          "correct_held": 111.85528790854269,
+          "gain_vs_fixed": -0.03333333333333333
+        }
+      }
+    },
+    "la2": {
+      "n": 30,
+      "delayed": 23,
+      "ca_n": 30,
+      "CA_LAAL_ms": 4447.726442963029,
+      "RTF": 1.8413520116494355,
+      "empty": 0,
+      "capped": 0,
+      "held_char": 99,
+      "first_draft_after_last_nonempty_hold": {
+        "reach": {
+          "kv": 23,
+          "mapped": 23,
+          "query": 9,
+          "positive": 9,
+          "peak": 4
+        },
+        "empty": 14
+      },
+      "controller_release": {
+        "n": 23,
+        "age2": 12,
+        "empty": 14,
+        "no_later_text": 0,
+        "at_release": {
+          "kv": 23,
+          "mapped": 23,
+          "query": 9,
+          "positive": 9,
+          "peak": 4
+        },
+        "first_later_reach": {
+          "kv": 23,
+          "mapped": 23,
+          "query": 23,
+          "positive": 23,
+          "peak": 12
+        }
+      },
+      "withheld_nonempty_turns": 33,
+      "rescues": 1,
+      "losses": 1,
+      "net": 0,
+      "net_rate": 0,
+      "new_omission": 1,
+      "new_wrong": 0,
+      "new_double": 0,
+      "correct_held": 90,
+      "correct_suffix": 49,
+      "suffix_cases": 18,
+      "ci95": [
+        -0.1,
+        0.1
+      ],
+      "same_mean_latency_expectation": {
+        "weights": {
+          "wait1": 0.8184156389700735,
+          "wait2": 0.18158436102992645
+        },
+        "expectation": {
+          "utility": -0.006052812034330881,
+          "CA_LAAL_ms": 4447.726442963029,
+          "RTF": 1.8213118455498019,
+          "net": -0.18158436102992645,
+          "delayed": 25.999999999999996,
+          "suffix_total": 69.0,
+          "correct_held": 123.0,
+          "gain_vs_fixed": 0.006052812034330881
+        }
+      }
+    },
+    "fixed_for_gap": {
+      "n": 30,
+      "delayed": 16,
+      "ca_n": 30,
+      "CA_LAAL_ms": 4250.8172849527255,
+      "RTF": 1.8095691360173354,
+      "empty": 0,
+      "capped": 0,
+      "held_char": 84,
+      "first_draft_after_last_nonempty_hold": {
+        "reach": {
+          "kv": 16,
+          "mapped": 16,
+          "query": 8,
+          "positive": 8,
+          "peak": 3
+        },
+        "empty": 8
+      },
+      "controller_release": {
+        "n": 16,
+        "age2": 2,
+        "empty": 8,
+        "no_later_text": 0,
+        "at_release": {
+          "kv": 16,
+          "mapped": 16,
+          "query": 8,
+          "positive": 8,
+          "peak": 3
+        },
+        "first_later_reach": {
+          "kv": 16,
+          "mapped": 16,
+          "query": 16,
+          "positive": 16,
+          "peak": 7
+        }
+      },
+      "withheld_nonempty_turns": 16,
+      "rescues": 1,
+      "losses": 1,
+      "net": 0,
+      "net_rate": 0,
+      "new_omission": 1,
+      "new_wrong": 0,
+      "new_double": 0,
+      "correct_held": 72,
+      "correct_suffix": 35,
+      "suffix_cases": 11,
+      "measured_schedule": {
+        "goal": 4250.596818709753,
+        "actual": 4250.8172849527255,
+        "difference": 0.22046624297217932,
+        "m": 19,
+        "wait": "wait1"
+      }
+    },
+    "fixed_for_la2": {
+      "n": 30,
+      "delayed": 11,
+      "ca_n": 30,
+      "CA_LAAL_ms": 4506.413084473494,
+      "RTF": 1.8105801638297638,
+      "empty": 0,
+      "capped": 0,
+      "held_char": 62,
+      "first_draft_after_last_nonempty_hold": {
+        "reach": {
+          "kv": 11,
+          "mapped": 11,
+          "query": 2,
+          "positive": 2,
+          "peak": 0
+        },
+        "empty": 9
+      },
+      "controller_release": {
+        "n": 11,
+        "age2": 11,
+        "empty": 5,
+        "no_later_text": 0,
+        "at_release": {
+          "kv": 11,
+          "mapped": 11,
+          "query": 6,
+          "positive": 6,
+          "peak": 2
+        },
+        "first_later_reach": {
+          "kv": 11,
+          "mapped": 11,
+          "query": 11,
+          "positive": 11,
+          "peak": 4
+        }
+      },
+      "withheld_nonempty_turns": 17,
+      "rescues": 1,
+      "losses": 1,
+      "net": 0,
+      "net_rate": 0,
+      "new_omission": 1,
+      "new_wrong": 0,
+      "new_double": 0,
+      "correct_held": 56,
+      "correct_suffix": 26,
+      "suffix_cases": 7,
+      "measured_schedule": {
+        "goal": 4447.726442963029,
+        "actual": 4506.413084473494,
+        "difference": 58.68664151046505,
+        "m": 14,
+        "wait": "wait2"
+      }
+    }
+  },
+  "pins": {
+    "protocol.md": "ffbaabe9169c4ff0952a7cdf904919a8da0a2cf2853efb5b9e0140247237db8d",
+    "rules.sha256": "62ab6643de8c64697d2d8469974d5022bf9c3364d3d074f43471c01470730a95",
+    "r2/inputs.sha256": "8eeab79e1e724e3913228966aa405340c03bb92f04c31f81080a772ba3b43e19",
+    "r2/events.jsonl": "188844fe925b5c5671128a586757590702ab6318124948a658ae712bf4837924",
+    "r2/terminal.row": "81781dd8f03ecf4fdffdaf937cdabf8418a81172c9cd2e341f9b0e1ab50438b2",
+    "r2/terminal.info": "74c43fb99be44b83419fb6a08bc58d875631e7b032bd0a436230bfce6f4355ae",
+    "record/raw.sha256": "18935e0a48e97c49f88392962fdb845a40897baccb381af5c89c0d0e21321f83",
+    "locked/judgments.json": "34730528d2c7763e101731c02bbd1f410ad98e7c01f3629ae40f4dfbf814ba86",
+    "locked/pairs.json": "ff010a5647ec3023cc83bb6d094839c9ed3e0e756ad2a3d080509b9ecf2ed0c9",
+    "locked/matches.json": "749ff8354f9db7f95ac53aff8a9acc403af24448880c4b112d44ddca5503788a",
+    "locked/release.json": "27eccd7f802eca203d638c399b9e96c985380e718bb01855f97dd638feec5ae8",
+    "locked/results.json": "a8762a017ab224c9d94d4248ce9f811ba0ec99ee3a4546cfd84ee2df506446d9",
+    "eval_only.jsonl": "b821bd17a734c58a068cf6e1a971a3d9d8633d99cf4fd1434064ed045b4b7177",
+    "judgment_protocol.md": "0488ff7d310b29069a7ae4a032ffd84dd56edfe2906ec56262e1847e7bf56957",
+    "record/confidence.json": "ecaaa1527f3eb13bc1e0653277f5f1bcacaff8d36932570ea645997b6ca16d47",
+    "rate.py": "91710869070f5aa1cff096b84fc959186bc4862cdb463dd01737706f93d11077"
+  },
+  "confidence": {
+    "explicit_sense_errors": 2,
+    "eligible": 1,
+    "high_conf_stable": 0,
+    "omissions": 2,
+    "ineligible_final_only_wrong": 1,
+    "immediate_target_errors_and_omissions": 4,
+    "same_error_after_both_waits_with_actual_intervention": 0,
+    "threshold": 0.8
+  },
+  "scope": "Executor ratings with source, reference and previous outputs visible. No new listening, independent gold or training. A previous device placement failure produced no trajectories.",
+  "policy": "Actual trigger as an offline source event. Freeze short-window step 500, fixed0, 960 ms, greedy 48 tokens, no mask pruning. Hold cap two source turns.",
+  "release_definition": "Use controller_release for release statistics. The first draft after a nonempty hold may precede release if wait2 remains pending through empty EOS."
+}

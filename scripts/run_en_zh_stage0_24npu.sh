@@ -60,6 +60,6 @@ if [[ "$node_rank" == 0 ]]; then
     python3 -m stage01.calibrate_heads \
         --manifest-jsonl "$manifests/calib_en_zh.jsonl" --whisper-path "$whisper" \
         --qwen-path "$qwen" --simulsense-dir "$simulsense" --tgt-lang zh \
-        --top-k 8 --max-samples 500 --output-json "$output/top8_heads_zh.json" --device npu:0
-    test -s "$output/top8_heads_zh.json"
+        --top-k 6 --max-samples 500 --output-json "$output/top6_heads_zh.json" --device npu:0
+    test -s "$output/top6_heads_zh.json"
 fi

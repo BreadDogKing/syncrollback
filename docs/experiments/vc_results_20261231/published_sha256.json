@@ -1,0 +1,118 @@
+{
+  "EOS_R2_REPAIR.md": {
+    "bytes": 3077,
+    "sha256": "47e47af7b5c554dbece7b15a459b9d13a249a58da4c35a32d778f4cc0302d25b"
+  },
+  "README.md": {
+    "bytes": 10875,
+    "sha256": "8cecc5270af50077bf2bbdd1cbbc8fd7f552d93039c80de3f0dab7b0d2950734"
+  },
+  "arms_manifest.json": {
+    "bytes": 11684,
+    "sha256": "8880eaa6ac595086b288cf8a19c24eac533f990a98baf7f9b9cd6ed3f442b97c"
+  },
+  "body_recovery_per_clip.csv": {
+    "bytes": 23422,
+    "sha256": "676d33f43cde5345932ff952d5f4c50762ccd6371beeb8dd550b40e5c5353b18"
+  },
+  "body_recovery_per_talk.csv": {
+    "bytes": 8942,
+    "sha256": "8041a4e21c492b860d335fffff8b0a606ada97251eb16e0d37a0cc3a23acc41d"
+  },
+  "body_recovery_summary.json": {
+    "bytes": 11669,
+    "sha256": "4c27ed53be17a2c4abad6aed262bf5da9237e372c275b724c9b88ec99b8873e6"
+  },
+  "calibration_per_clip.csv": {
+    "bytes": 54236,
+    "sha256": "8d83a55e4c5b812c35da991960eb1ef96841ff3a6b02560b80d7daa1efc9b263"
+  },
+  "calibration_summary.json": {
+    "bytes": 4267,
+    "sha256": "cd9457f6b058dfb6df7fa4e438e5cf377351de9e24aca45af73315d6a616b267"
+  },
+  "check_vc_results.py": {
+    "bytes": 22856,
+    "sha256": "adbd84885ce8692985c512ddd5e4761c66eed6fce0516d8ecf76d6b27f46a42f"
+  },
+  "dev_2x2_comparisons.json": {
+    "bytes": 22151,
+    "sha256": "2cf8bffafbcaeefb4c08a640c57a6f78be8bfb46c571e20798a745b7d19465a4"
+  },
+  "dev_2x2_per_talk.csv": {
+    "bytes": 22548,
+    "sha256": "3658ddc308c6e46c0ef7998f8a20cb837be02752a9918cac14a9b309e8a72514"
+  },
+  "dev_2x2_summary.csv": {
+    "bytes": 5220,
+    "sha256": "8bea718bde392a5ebd3750e7f9607575c90edb8da1f42c6a3c21ed4d888d6b23"
+  },
+  "eos_r2_complete.json": {
+    "bytes": 15107,
+    "sha256": "002eb538e91af55631c34b9190a0c3fff3b93921b562e8ccb79fd3cd132b3694"
+  },
+  "eos_r2_per_stream.csv": {
+    "bytes": 8883,
+    "sha256": "f9e33f01ab13284ae4de862b67142c55ecfe14321996bcde6fac1fe21e531b21"
+  },
+  "eos_r2_rescored.json": {
+    "bytes": 47555,
+    "sha256": "908c4998bb6ccd493081e3c3286e7384c2f29dd403ad1a8e5ec2880ee5b03a72"
+  },
+  "eos_r2_verified_controls.json": {
+    "bytes": 48076,
+    "sha256": "3ef3ac6845e9dc35d5e1e1608d953bc2d3c9bfe7492a3f76a0dd87ceeb20b88f"
+  },
+  "fulltalk_comparisons.json": {
+    "bytes": 86107,
+    "sha256": "bebba2a51be7a2b93712c1d883b4072d6401035defc5d0ea9dd2703f44a9bb61"
+  },
+  "fulltalk_per_talk.csv": {
+    "bytes": 183141,
+    "sha256": "d3186bddc79a7b167c70aa74d5acc5e6f7875d9de0bfbb1a8c39fc9092b3f52a"
+  },
+  "fulltalk_summary.csv": {
+    "bytes": 16391,
+    "sha256": "14b7a2b954c5f65058c9178fff79311d99da4b8bb40b8fe16c92d53f1c295622"
+  },
+  "k6_budget_ortho_per_clip.csv": {
+    "bytes": 93894,
+    "sha256": "23a7ffad7d5507be661e8f8f5f215e3b9bff8675cc22999edbc834564110e2d6"
+  },
+  "k6_budget_ortho_per_talk.csv": {
+    "bytes": 22319,
+    "sha256": "2c047bc43033b02c1366d444abe34bc1c40a40812e6e5c1beb91dffb4cc5d085"
+  },
+  "k6_budget_summary.json": {
+    "bytes": 9865,
+    "sha256": "7836315893f2d1ddcaf7b9d17e503e7438fc9a05665c5b66efb4bd943c7ee564"
+  },
+  "k6_ortho_summary.json": {
+    "bytes": 8743,
+    "sha256": "07a8960b86a3fa004592716a920a8c740d58d1ab82b602d36e445d2b60cece2d"
+  },
+  "raw_artifacts_sha256.json": {
+    "bytes": 13596,
+    "sha256": "d0fa3cf5ad4f78dae198ed4a6d0947ece2ac16dcaf47b87c1cb361f64fdeb107"
+  },
+  "repro_scripts/body_recovery_eval.py": {
+    "bytes": 16472,
+    "sha256": "f1f947df05b8053115c06495d75418796e8dc2e333f81316c2eb6b1eb2fa649c"
+  },
+  "repro_scripts/body_recovery_worker.py": {
+    "bytes": 5805,
+    "sha256": "ab6bf58fb25cd3451fad65eb7262878c5e8127bbc87864266e541e8a5b470bbe"
+  },
+  "repro_scripts/co_fulltalk_compare.py": {
+    "bytes": 5395,
+    "sha256": "d18329b07eb8bb5616a53fbfc98e5c214e643776bc72880031f782c402926438"
+  },
+  "repro_scripts/co_fulltalk_worker_shard.py": {
+    "bytes": 3086,
+    "sha256": "1d208c3723a3ba95cf21e429280f2067209869ee35c33c69762d769fbd0bab14"
+  },
+  "repro_scripts/eos_r2_repair.py": {
+    "bytes": 1880,
+    "sha256": "f030d772234a599bb8cf10723cdf371f02d057b9f15f7a2df613a1d6d8d45ecb"
+  }
+}

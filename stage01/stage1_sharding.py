@@ -47,6 +47,8 @@ def summarize_stage1_run(
     for utt_id in per_utt_audits:
         utterance_rows = per_utt_audits[utt_id]
         non_final_count = sum(1 for row in utterance_rows if not row.get("is_final_turn", False))
+        if not non_final_count:
+            continue
         utterance_means.append(
             sum(int(row.get("actual_resubmitted_old_frames", 0)) for row in utterance_rows)
             / max(1, non_final_count)
@@ -74,15 +76,23 @@ def summarize_stage1_run(
         "num_total_turns": len(audit_rows),
         "num_non_final_turns": len(non_final_rows),
         "total_actual_resubmitted_old_frames": total_actual,
+        **(dict(initial_stop_overrides=sum(bool(r.get("initial_stop_overridden")) for r in non_final_rows))
+           if any(r.get("empty_wait_turns") for r in audit_rows) else {}),
+        **(dict(defer_empty=True,
+                deferred_empty_turns=sum(bool(r.get("deferred_empty_frames")) for r in non_final_rows),
+                deferred_empty_frames=sum(r.get("deferred_empty_frames", 0) for r in non_final_rows))
+           if any(r.get("defer_empty") for r in audit_rows) else {}),
+        "total_planned_old_frames": sum(int(r.get("R_frames", r.get("planned_retain_frames", 0)))
+                                        for r in non_final_rows),
         "final_turn_received_old_frames": final_turn_received,
-        "actual_mean_resubmitted_old_frames": total_actual / non_final_denominator,
+        "actual_mean_resubmitted_old_frames": total_actual / non_final_denominator if non_final_rows else None,
         "per_utt_mean_resubmitted_quantiles": {
             "min": float(quantile_values[0]),
             "p25": float(quantile_values[1]),
             "p50": float(quantile_values[2]),
             "p75": float(quantile_values[3]),
             "max": float(quantile_values[4]),
-        },
+        } if utterance_means else None,
         "planned_mean_retain_frames": sum(
             int(row.get("planned_retain_frames", 0)) for row in non_final_rows
         )
@@ -91,10 +101,10 @@ def summarize_stage1_run(
             1 for row in non_final_rows if int(row.get("planned_retain_frames", 0)) > 0
         )
         / non_final_denominator,
-        "immediate_eos_wait_rate": sum(
-            1 for row in non_final_rows if row.get("immediate_eos_wait", False)
-        )
-        / non_final_denominator,
+        **{key + "_count": sum(bool(row.get(key)) for row in non_final_rows)
+           for key in ("immediate_eos_wait", "all_draft_truncated", "empty_committed_turn")},
+        **{key + "_rate": sum(bool(row.get(key)) for row in non_final_rows)/non_final_denominator
+           for key in ("immediate_eos_wait", "all_draft_truncated", "empty_committed_turn")},
         "pre_tail_safe_eos_rate": sum(
             1 for row in non_final_rows if row.get("pre_tail_safe_eos", False)
         )
@@ -211,14 +221,30 @@ def merge_stage1_shards(
         for summary in shard_summaries
     ):
         raise ValueError("shard run configurations do not match")
-    decode_keys = ("multiturn_adapter_dir", "external_tail_truncation_enabled", "max_new_tokens",
-                   "acoustic_mode", "acoustic_parameters", "acoustic_tree_sha256", "c2_sha256")
+    decode_keys = ("multiturn_adapter_dir", "external_tail_truncation_enabled", "max_new_tokens", "defer_empty",
+                   "acoustic_mode", "acoustic_parameters", "acoustic_tree_sha256", "c2_sha256",
+                   "empty_wait_turns", "recovery_stop_ceiling", "recovery_candidate_floor")
     decode_configs = [
         {key: item[key] for key in decode_keys if key in item}
         for item in shard_summaries
     ]
     if any(config != decode_configs[0] for config in decode_configs):
         raise ValueError("shard run configurations do not match")
+    ddev_keys = ("frozen_protocol_sha256", "fixed_schedule_sha256", "fixed_schedule_name")
+    ddev_config = {key: shard_summaries[0].get(key) for key in ddev_keys}
+    if any({key: item.get(key) for key in ddev_keys} != ddev_config for item in shard_summaries):
+        raise ValueError("shard D_dev frozen inputs do not match")
+    parameter_rows = [item.get("ddev_parameter_receipts") for item in shard_summaries]
+    if any(row is not None for row in parameter_rows):
+        if any(row is None for row in parameter_rows):
+            raise ValueError("D_dev parameter receipts are missing from a shard")
+        combined_parameters = {}
+        for row in parameter_rows:
+            if set(combined_parameters) & set(row):
+                raise ValueError("Repeated sample in shard D_dev parameter receipts")
+            combined_parameters.update(row)
+        if set(combined_parameters) != set(manifest_ids):
+            raise ValueError("Merged D_dev parameter receipts differ from manifest coverage")
     if set(merged_predictions) != set(manifest_ids):
         raise ValueError("merged prediction coverage does not match manifest")
 
@@ -241,6 +267,18 @@ def merge_stage1_shards(
     )
     summary["num_shards"] = num_shards
     summary.update(decode_configs[0])
+    summary.update({key: value for key, value in ddev_config.items() if value is not None})
+    if parameter_rows[0] is not None:
+        summary["ddev_parameter_receipts"] = combined_parameters
+        summary["ddev_calibration_folds"] = {
+            str(fold): sum(int(item.get("ddev_calibration_folds", {}).get(str(fold), 0))
+                           for item in shard_summaries) for fold in range(5)
+        }
+        summary["uncalibrated_default_fallback_count"] = sum(
+            int(item.get("uncalibrated_default_fallback_count", 0)) for item in shard_summaries)
+    if ddev_config["fixed_schedule_name"] is not None:
+        summary["fixed_schedule_planned_old_frames"] = sum(
+            int(item.get("fixed_schedule_planned_old_frames", 0)) for item in shard_summaries)
     (output / "run_summary.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",

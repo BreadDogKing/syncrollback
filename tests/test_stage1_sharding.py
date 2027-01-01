@@ -67,6 +67,24 @@ def test_summary_counts_final_received_frames_and_per_utterance_budget_quantiles
     }
 
 
+def test_summary_counts_deferred_empty_audio_separately():
+    rows = [
+        dict(utt_id="a", turn_idx=0, is_final_turn=False, actual_resubmitted_old_frames=0,
+             defer_empty=True, deferred_empty_frames=48),
+        dict(utt_id="a", turn_idx=1, is_final_turn=False, actual_resubmitted_old_frames=48,
+             defer_empty=True, deferred_empty_frames=96),
+        dict(utt_id="a", turn_idx=2, is_final_turn=True, actual_resubmitted_old_frames=96,
+             defer_empty=True, deferred_empty_frames=0, drained_empty_frames=96),
+    ]
+    summary = summarize_stage1_run(
+        [{"id": "a"}], rows, policy="fixed_holdback", tgt_lang="zh",
+        chunk_ms=960, peak_mem_gb=0.0)
+    assert summary["defer_empty"] is True
+    assert summary["deferred_empty_turns"] == 2
+    assert summary["deferred_empty_frames"] == 144
+    assert summary["total_actual_resubmitted_old_frames"] == 144
+
+
 def _write_shard(shard_dir, records, prediction_prefix):
     shard_dir.mkdir(parents=True)
     predictions = []
@@ -197,6 +215,9 @@ def test_merge_stage1_shards_rejects_mixed_streaming_prompt_modes(tmp_path):
     ("multiturn_adapter_dir", "/different/adapter"),
     ("external_tail_truncation_enabled", False),
     ("max_new_tokens", 128),
+    ("empty_wait_turns", 2),
+    ("recovery_stop_ceiling", 0.60),
+    ("recovery_candidate_floor", 0.05),
     ("acoustic_mode", "balanced"),
     ("acoustic_parameters", {"penalty": 80}),
     ("acoustic_tree_sha256", {"position.joblib": "a"*64}),

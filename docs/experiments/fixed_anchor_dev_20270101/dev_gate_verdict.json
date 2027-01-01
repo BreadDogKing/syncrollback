@@ -1,0 +1,241 @@
+{
+  "gate_version": "pr22_dev_body_recovery_gate_v1",
+  "selected_threshold": null,
+  "passing_candidates": [],
+  "decision_reason": "no qualified candidate",
+  "gate_checks": {
+    "br96": {
+      "numeric_passed": false,
+      "factual_veto": "fail",
+      "passed": false,
+      "checks": {
+        "co250/acl60_dev/fa/Z": {
+          "actual": 0.4848321247049796,
+          "threshold": -0.25,
+          "direction": "min",
+          "passed": true
+        },
+        "co250/acl60_dev/fa/W": {
+          "actual": 0.5161857796870635,
+          "threshold": -0.2,
+          "direction": "min",
+          "passed": true
+        },
+        "co250/mustc_dev/fa/W": {
+          "actual": 1.8630590416756831,
+          "threshold": -0.15,
+          "direction": "min",
+          "passed": true
+        },
+        "co250/acl60_dev/vec/Z": {
+          "actual": 0.12509738959082028,
+          "threshold": -0.25,
+          "direction": "min",
+          "passed": true
+        },
+        "co250/acl60_dev/vec/W": {
+          "actual": -0.020490983099861637,
+          "threshold": -0.2,
+          "direction": "min",
+          "passed": true
+        },
+        "co250/mustc_dev/vec/W": {
+          "actual": -0.40340091034410364,
+          "threshold": -0.15,
+          "direction": "min",
+          "passed": false
+        },
+        "co250/clip/orig_nonempty/W": {
+          "actual": -0.1287102963641047,
+          "threshold": -0.35,
+          "direction": "min",
+          "passed": true
+        },
+        "co250/clip/long20_all/W": {
+          "actual": -0.2964550466316638,
+          "threshold": -0.35,
+          "direction": "min",
+          "passed": true
+        },
+        "co500/acl60_dev/fa/Z": {
+          "actual": 1.4569574330224953,
+          "threshold": -0.25,
+          "direction": "min",
+          "passed": true
+        },
+        "co500/acl60_dev/fa/W": {
+          "actual": 1.572762317547486,
+          "threshold": -0.2,
+          "direction": "min",
+          "passed": true
+        },
+        "co500/mustc_dev/fa/W": {
+          "actual": 10.392008160609656,
+          "threshold": 0.5,
+          "direction": "min",
+          "passed": true
+        },
+        "co500/acl60_dev/vec/Z": {
+          "actual": 0.4301065119488783,
+          "threshold": -0.25,
+          "direction": "min",
+          "passed": true
+        },
+        "co500/acl60_dev/vec/W": {
+          "actual": 1.5862656730652702,
+          "threshold": -0.2,
+          "direction": "min",
+          "passed": true
+        },
+        "co500/mustc_dev/vec/W": {
+          "actual": 10.258343729049614,
+          "threshold": 0.5,
+          "direction": "min",
+          "passed": true
+        },
+        "co500/clip/orig_nonempty/W": {
+          "actual": 0.22678673267364502,
+          "threshold": -0.35,
+          "direction": "min",
+          "passed": true
+        },
+        "co500/clip/long20_all/W": {
+          "actual": 0.33108791652715297,
+          "threshold": -0.35,
+          "direction": "min",
+          "passed": true
+        },
+        "co500/mustc_dev/first_talk_active_gap": {
+          "actual": 9.81,
+          "threshold": 35.0,
+          "direction": "max",
+          "passed": true
+        },
+        "co250/mustc_dev/active_gap": {
+          "actual": 15.21275,
+          "threshold": 24.5,
+          "direction": "max",
+          "passed": true
+        }
+      }
+    },
+    "br144": {
+      "numeric_passed": false,
+      "factual_veto": "fail",
+      "passed": false,
+      "checks": {
+        "co250/acl60_dev/fa/Z": {
+          "actual": -0.11875560809659191,
+          "threshold": -0.25,
+          "direction": "min",
+          "passed": true
+        },
+        "co250/acl60_dev/fa/W": {
+          "actual": -0.21413564677061458,
+          "threshold": -0.2,
+          "direction": "min",
+          "passed": false
+        },
+        "co250/mustc_dev/fa/W": {
+          "actual": 1.0806463458805666,
+          "threshold": -0.15,
+          "direction": "min",
+          "passed": true
+        },
+        "co250/acl60_dev/vec/Z": {
+          "actual": -0.03311356463407833,
+          "threshold": -0.25,
+          "direction": "min",
+          "passed": true
+        },
+        "co250/acl60_dev/vec/W": {
+          "actual": -0.024832622616386857,
+          "threshold": -0.2,
+          "direction": "min",
+          "passed": true
+        },
+        "co250/mustc_dev/vec/W": {
+          "actual": -0.2526390387731112,
+          "threshold": -0.15,
+          "direction": "min",
+          "passed": false
+        },
+        "co250/clip/orig_nonempty/W": {
+          "actual": -5.251976347153686e-07,
+          "threshold": -0.35,
+          "direction": "min",
+          "passed": true
+        },
+        "co250/clip/long20_all/W": {
+          "actual": -8.690214770012972e-08,
+          "threshold": -0.35,
+          "direction": "min",
+          "passed": true
+        },
+        "co500/acl60_dev/fa/Z": {
+          "actual": 0.820393479851063,
+          "threshold": -0.25,
+          "direction": "min",
+          "passed": true
+        },
+        "co500/acl60_dev/fa/W": {
+          "actual": 0.4604934044664475,
+          "threshold": -0.2,
+          "direction": "min",
+          "passed": true
+        },
+        "co500/mustc_dev/fa/W": {
+          "actual": 10.185214232628162,
+          "threshold": 0.5,
+          "direction": "min",
+          "passed": true
+        },
+        "co500/acl60_dev/vec/Z": {
+          "actual": 0.600579813543348,
+          "threshold": -0.25,
+          "direction": "min",
+          "passed": true
+        },
+        "co500/acl60_dev/vec/W": {
+          "actual": 1.429693381967553,
+          "threshold": -0.2,
+          "direction": "min",
+          "passed": true
+        },
+        "co500/mustc_dev/vec/W": {
+          "actual": 10.775177506243836,
+          "threshold": 0.5,
+          "direction": "min",
+          "passed": true
+        },
+        "co500/clip/orig_nonempty/W": {
+          "actual": 8.547679755110948e-07,
+          "threshold": -0.35,
+          "direction": "min",
+          "passed": true
+        },
+        "co500/clip/long20_all/W": {
+          "actual": 1.454332888783938e-06,
+          "threshold": -0.35,
+          "direction": "min",
+          "passed": true
+        },
+        "co500/mustc_dev/first_talk_active_gap": {
+          "actual": 9.81,
+          "threshold": 35.0,
+          "direction": "max",
+          "passed": true
+        },
+        "co250/mustc_dev/active_gap": {
+          "actual": 15.21275,
+          "threshold": 24.5,
+          "direction": "max",
+          "passed": true
+        }
+      }
+    }
+  },
+  "test_authorized": false,
+  "score": "XXL on the 0–100 scale",
+  "same_model_baseline": "off"
+}
